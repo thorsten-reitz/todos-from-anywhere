@@ -50,6 +50,21 @@ Check(TaskDraft.FromExcerpt("Schick die Agenda bis 10.12.2026", today).DueDate =
 Check(TaskDraft.FromExcerpt("Do not send the agenda until 10.12.2026", today).DueDate is null,
     "A do-not-start-before date does not fill the deadline");
 
+const string longRequest = "Please reply to the thread.\r\nInclude the updated plan and flag the open questions.";
+Check(TaskDraft.IncludeExcerptInDetails("", longRequest) == (longRequest, true), "An empty Details field receives the full excerpt");
+string existingDetails = "Ask the team first.";
+var preserved = TaskDraft.IncludeExcerptInDetails(existingDetails, longRequest);
+Check(preserved == (existingDetails + Environment.NewLine + Environment.NewLine + longRequest, true),
+    "The original text is appended to existing details on a new paragraph");
+Check(TaskDraft.IncludeExcerptInDetails(preserved.Text, longRequest.ReplaceLineEndings("\n")) == preserved,
+    "Retrying with different line endings does not duplicate the excerpt");
+var bounded = TaskDraft.IncludeExcerptInDetails("", new string('a', TaskValues.DetailsLimit - 1) + "😀");
+Check(bounded.Text.Length == TaskValues.DetailsLimit - 1 && !bounded.Complete,
+    "An overlong fallback preserves complete UTF-16 characters and reports the limit");
+string fullDetails = new('x', TaskValues.DetailsLimit);
+Check(TaskDraft.IncludeExcerptInDetails(fullDetails, longRequest) == (fullDetails, false),
+    "Existing details at the limit are preserved");
+
 const string notesPath = @"C:\Notes\Format proposal (final).txt";
 Check(SourceReference.EditorTitlePath("*" + notesPath + " - Notepad++", "Notepad++") == notesPath &&
     SourceReference.EditorTitlePath("Format proposal.txt - Notepad", "Notepad") is null,
@@ -235,6 +250,7 @@ int localPrompts = 0, hostedPrompts = 0;
 bool ollamaChatFails = false;
 string? aiDate = "2026-12-05";
 string? aiDateSource = null;
+string? aiDraftOverride = null;
 const string response = """{"title":"Review checklist","details":"","due_date":"2026-12-05","scope":"Team","level":"Blocker"}""";
 string? sentExcerpt = null;
 using var local = new HttpClient(new Handler(async request =>
@@ -276,6 +292,8 @@ using var local = new HttpClient(new Handler(async request =>
             sentExcerpt = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["messages"]![1]!["content"]!.GetValue<string>();
             if (ollamaChatFails)
                 return JsonResponse("""{"error":"Model runner failed to load"}""", HttpStatusCode.InternalServerError);
+            if (aiDraftOverride is not null)
+                return JsonResponse(new JsonObject { ["message"] = new JsonObject { ["content"] = aiDraftOverride } }.ToJsonString());
             var answer = JsonNode.Parse(response)!;
             if (aiDate is null)
                 answer.AsObject().Remove("due_date");
@@ -360,6 +378,13 @@ Check(await ai.DraftAsync(ollama, ambiguousTask, today, default) is { DueDate: n
     "An exact quote without a time expression produces no suggestion");
 Check(TaskDraft.DateSuggestion("Discuss the dates 10.12.2026 and 11.12.2026", today, "2026-12-11", "10.12.2026") is null,
     "A proposed ISO date must agree with its parseable quoted date");
+foreach (string incomplete in new[] { "", "{", """{"title":"Reply"}""" })
+{
+    aiDraftOverride = incomplete;
+    await Reject<IncompleteDraftException>(() => ai.DraftAsync(ollama, longRequest, today, default),
+        "An empty, truncated, or incomplete model result is eligible for the Details fallback");
+}
+aiDraftOverride = null;
 ollamaChatFails = true;
 try
 {
@@ -368,7 +393,7 @@ try
 }
 catch (AiException ex)
 {
-    Check(ex.Status == HttpStatusCode.InternalServerError &&
+    Check(ex is not IncompleteDraftException && ex.Status == HttpStatusCode.InternalServerError &&
         ex.Message.Contains("Ollama POST /api/chat returned HTTP 500. Model runner failed to load"),
         "Inference failure identifies the chat endpoint and Ollama's error");
 }

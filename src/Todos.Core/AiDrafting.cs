@@ -143,7 +143,7 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
     private static TaskDraft ReadDraft(string? json, string excerpt, DateOnly today)
     {
         if (string.IsNullOrWhiteSpace(json))
-            throw new AiException("The model did not return a complete task draft.");
+            throw new IncompleteDraftException("The model did not return a complete task draft.");
         try
         {
             using var document = JsonDocument.Parse(json);
@@ -157,7 +157,7 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
                 scope is null || level is null ||
                 scope.Length > 0 && !TaskValues.Scopes.Contains(scope) ||
                 level.Length > 0 && !TaskValues.Levels.Contains(level))
-                throw new AiException("The model returned an invalid task draft.");
+                throw new IncompleteDraftException("The model returned an invalid task draft.");
 
             TaskDraft evidence = TaskDraft.FromExcerpt(excerpt, today);
             DueDateSuggestion? suggested = evidence.DueDate is null
@@ -173,7 +173,7 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
         }
         catch (JsonException)
         {
-            throw new AiException("The model returned a task draft that could not be read.");
+            throw new IncompleteDraftException("The model returned a task draft that could not be read.");
         }
     }
 
@@ -357,7 +357,9 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
     }
 }
 
-internal sealed class AiException(string message, HttpStatusCode? status = null) : Exception(message)
+internal class AiException(string message, HttpStatusCode? status = null) : Exception(message)
 {
     internal HttpStatusCode? Status { get; } = status;
 }
+
+internal sealed class IncompleteDraftException(string message) : AiException(message);
