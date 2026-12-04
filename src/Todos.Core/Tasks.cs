@@ -36,10 +36,27 @@ internal sealed record TaskValues(string Title, string Details, DateOnly? DueDat
     }
 }
 
-internal sealed record TaskDraft(string Title, string Details = "", DateOnly? DueDate = null, string? Scope = null, string? Level = null)
+internal sealed record DueDateSuggestion(DateOnly Date, string SourcePhrase);
+
+internal sealed record TaskDraft(string Title, string Details = "", DateOnly? DueDate = null, string? Scope = null,
+    string? Level = null, DueDateSuggestion? SuggestedDueDate = null)
 {
     private static readonly Regex Action = new(
         @"^(?:(?:please|could you|can you|would you|we need to|I need to)\s+)?(?:send|review|check|update|fix|write|ask|confirm|share|schedule|add|remove|create|prepare|finish|follow up|reply|investigate|test|verify|resolve|submit|call|book)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private const string Month = @"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+    private const string Weekday = @"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
+    private const string DottedDate = @"\d{1,2}\.\d{1,2}\.\d{4}";
+    private static readonly string ExplicitDate =
+        $@"{DottedDate}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+{Month}\s+\d{{4}}|{Month}\s+\d{{1,2}},?\s+\d{{4}}";
+    private static readonly Regex Deadline = new(
+        $@"\b(?<cue>no later than|due(?:\s+on)?|deadline(?:\s+is)?|by|until|before|bis(?:\s+zum)?|spätestens(?:\s+am)?)\s*:?\s*(?<date>{ExplicitDate}|today|tomorrow|(?:(?:this|next week on)\s+)?{Weekday})\b" +
+        $@"|\([ \t]*(?<date>{DottedDate})[ \t]*\)[ \t]*[,.!?]?[ \t\r]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline);
+
+    private static readonly Regex ChannelDelivery = new(
+        @"\A(?<verb>send|post|share)\s+(?:the\s+)?(?<item>.+)\s+(?:to|in)\s+(?<channel>#[\w-]+|[^.!?]+?\bchannel)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static TaskDraft FromExcerpt(string excerpt, DateOnly today)
@@ -50,7 +67,21 @@ internal sealed record TaskDraft(string Title, string Details = "", DateOnly? Du
         string first = lines.FirstOrDefault(Action.IsMatch) ?? lines.FirstOrDefault() ?? "";
         first = Regex.Replace(first, @"^(?:please|could you|can you|would you|we need to|I need to)\s+", "", RegexOptions.IgnoreCase);
         first = Regex.Replace(first, @"\s+", " ").TrimEnd('.');
-        return new TaskDraft(TrimTo(first, TaskValues.TitleLimit), DueDate: FindDate(excerpt, today),
+        DateOnly? due = FindDate(excerpt, today);
+        if (due is not null && DeadlineMatches(first).LastOrDefault(match =>
+            first[(match.Index + match.Length)..].Trim(' ', '\t', ',', '.').Length == 0 &&
+            ResolveDate(match.Groups["date"].Value, today) == due) is { } suffix)
+            first = first[..suffix.Index].TrimEnd(' ', ',', ';');
+
+        string details = "";
+        // A one-line send instruction can be split without changing the action or destination.
+        if (lines.Length == 1 && ChannelDelivery.Match(first) is { Success: true } delivery)
+        {
+            string verb = delivery.Groups["verb"].Value;
+            first = $"{char.ToUpperInvariant(verb[0])}{verb[1..].ToLowerInvariant()} {delivery.Groups["item"].Value}";
+            details = $"Post it to {delivery.Groups["channel"].Value}";
+        }
+        return new TaskDraft(TrimTo(first, TaskValues.TitleLimit), Details: TrimTo(details, TaskValues.DetailsLimit), DueDate: due,
             Scope: FindImpact(excerpt, (@"\b(?:company[- ]wide|whole company|entire company)\b", "Company"),
                 (@"\b(?:for (?:the|our) team|blocks? (?:the|our) (?:\w+ ){0,3}team)\b", "Team"),
                 (@"\b(?:only for me|just for me|only affects me)\b", "Me")),
@@ -66,41 +97,59 @@ internal sealed record TaskDraft(string Title, string Details = "", DateOnly? Du
 
     private static DateOnly? FindDate(string excerpt, DateOnly today)
     {
-        const string month = @"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
-        const string weekday = @"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
-        const string dottedDate = @"\d{1,2}\.\d{1,2}\.\d{4}";
-        string explicitDate = $@"{dottedDate}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+{month}\s+\d{{4}}|{month}\s+\d{{1,2}},?\s+\d{{4}}";
-        string pattern =
-            $@"\b(?:by|due(?:\s+on)?|deadline(?:\s+is)?|before)\s*:?\s*(?<date>{explicitDate}|today|tomorrow|(?:(?:this|next week on)\s+)?{weekday})\b";
-        var dates = new HashSet<DateOnly>();
-        foreach (Match match in Regex.Matches(excerpt,
-            $@"{pattern}|\([ \t]*(?<date>{dottedDate})[ \t]*\)[ \t]*[,.!?]?[ \t\r]*$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline))
-        {
-            string value = match.Groups["date"].Value.ToLowerInvariant();
-            if (value.Contains('.'))
-            {
-                if (DateOnly.TryParseExact(value, "d.M.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dotted))
-                    dates.Add(dotted);
-                continue;
-            }
+        var dates = DeadlineMatches(excerpt)
+            .Select(match => ResolveDate(match.Groups["date"].Value, today))
+            .Where(date => date.HasValue).Distinct().Take(2).ToArray();
+        return dates is [var date] ? date : null;
+    }
 
-            if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
-                value.Any(char.IsDigit) && DateOnly.TryParse(value, CultureInfo.GetCultureInfo("en-US"), DateTimeStyles.None, out date))
-                dates.Add(date);
-            else if (value == "today")
-                dates.Add(today);
-            else if (value == "tomorrow")
-                dates.Add(today.AddDays(1));
-            else if (Enum.TryParse<DayOfWeek>(value.Split(' ')[^1], true, out var day))
-            {
-                int distance = ((int)day - (int)today.DayOfWeek + 7) % 7;
-                if (value.StartsWith("next week on "))
-                    distance = ((int)day + 6) % 7 + 7 - ((int)today.DayOfWeek + 6) % 7;
-                dates.Add(today.AddDays(distance));
-            }
-        }
-        return dates.Count == 1 ? dates.Single() : null;
+    private static IEnumerable<Match> DeadlineMatches(string text) =>
+        Deadline.Matches(text).Cast<Match>().Where(match =>
+            !match.Groups["cue"].Value.Equals("until", StringComparison.OrdinalIgnoreCase) ||
+            !Regex.IsMatch(text[..match.Index], @"\b(?:not|don['’]t|never|wait)\b[^.;!?\r\n]*\z",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+
+    private static DateOnly? ResolveDate(string value, DateOnly today)
+    {
+        value = Regex.Replace(value.ToLowerInvariant(), @"\s+", " ");
+        if (value.Contains('.'))
+            return DateOnly.TryParseExact(value, "d.M.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dotted)
+                ? dotted : null;
+
+        if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
+            Regex.IsMatch(value, $@"\A(?:{ExplicitDate})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
+            DateOnly.TryParse(value, CultureInfo.GetCultureInfo("en-US"), DateTimeStyles.None, out date))
+            return date;
+        if (value == "today")
+            return today;
+        if (value == "tomorrow")
+            return today.AddDays(1);
+        if (!Regex.IsMatch(value, $@"\A(?:(?:this|next week on)\s+)?{Weekday}\z", RegexOptions.IgnoreCase) ||
+            !Enum.TryParse<DayOfWeek>(value.Split(' ')[^1], true, out var day))
+            return null;
+
+        int distance = ((int)day - (int)today.DayOfWeek + 7) % 7;
+        if (value.StartsWith("next week on ", StringComparison.Ordinal))
+            distance = ((int)day + 6) % 7 + 7 - ((int)today.DayOfWeek + 6) % 7;
+        return today.AddDays(distance);
+    }
+
+    internal static DueDateSuggestion? DateSuggestion(string excerpt, DateOnly today, string? isoDate, string? phrase)
+    {
+        if (string.IsNullOrWhiteSpace(phrase) || phrase.Length > 160 ||
+            !excerpt.Contains(phrase, StringComparison.Ordinal) ||
+            !DateOnly.TryParseExact(isoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            return null;
+
+        DateOnly? explicitDate = FindDate(phrase, today) ?? ResolveDate(phrase.Trim(), today);
+        if (explicitDate is not null)
+            return explicitDate == date ? new(date, phrase) : null;
+
+        // An unresolved suggestion must still quote words that refer to a date or time period.
+        bool mentionsDate = Regex.IsMatch(phrase,
+            $@"(?:\d{{1,4}}[./-]\d{{1,2}}|\b(?:\d{{1,2}}\s+{Month}|{Month}\s+\d{{1,2}}|{Weekday}|today|tomorrow|days?|weeks?|weekend|months?|quarter|morgen|heute|Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag|Tage[n]?|Woche[n]?|Monat[e]?|Quartal)\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return mentionsDate ? new(date, phrase) : null;
     }
 
     private static string? FindImpact(string excerpt, params (string Pattern, string Label)[] choices)

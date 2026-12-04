@@ -24,19 +24,37 @@ internal static class WindowUi
         resources["HeadingSize"] = 28 * scale;
     }
 
-    internal static void Fit(Window window, IntPtr preferredScreen = default)
+    internal static void Fit(Window window, double? heightFraction = null)
     {
         window.Language = XmlLanguage.GetLanguage(CultureInfo.CurrentCulture.IetfLanguageTag);
-        void FitWorkArea(IntPtr monitor)
+        double minimumHeight = window.MinHeight;
+        void FitWorkArea()
         {
-            var screen = Forms.Screen.FromHandle(monitor != IntPtr.Zero ? monitor : new WindowInteropHelper(window).Handle);
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero)
+                return;
+
+            var screen = Forms.Screen.FromHandle(handle);
             DpiScale dpi = VisualTreeHelper.GetDpi(window);
-            window.MaxHeight = Math.Max(window.MinHeight, screen.WorkingArea.Height / dpi.DpiScaleY - 20);
+            double workHeight = screen.WorkingArea.Height / dpi.DpiScaleY;
+            if (heightFraction is double fraction)
+            {
+                double cap = Math.Floor(Math.Min(workHeight, screen.Bounds.Height * fraction / dpi.DpiScaleY));
+                window.MinHeight = Math.Min(minimumHeight, cap);
+                window.MaxHeight = cap;
+            }
+            else
+            {
+                window.MaxHeight = Math.Max(minimumHeight, workHeight - 20);
+            }
             window.MaxWidth = Math.Max(window.MinWidth, screen.WorkingArea.Width / dpi.DpiScaleX - 20);
         }
 
-        window.Loaded += (_, _) => FitWorkArea(preferredScreen);
-        window.DpiChanged += (_, _) => FitWorkArea(IntPtr.Zero);
+        window.SourceInitialized += (_, _) => FitWorkArea();
+        window.Loaded += (_, _) => FitWorkArea();
+        window.DpiChanged += (_, _) => FitWorkArea();
+        if (heightFraction is not null)
+            window.LocationChanged += (_, _) => FitWorkArea();
     }
 
     internal static void BringForward(Window window)

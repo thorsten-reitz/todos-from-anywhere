@@ -22,6 +22,7 @@ public partial class ReviewWindow : Window
     private bool _ready;
     private bool _closed;
     private TaskDraft? _suggestion;
+    private DueDateSuggestion? _dateSuggestion;
     private int _excerptVersion;
     private bool _invalidDueDate;
     private CancellationTokenSource? _request;
@@ -31,7 +32,8 @@ public partial class ReviewWindow : Window
         _app = app;
         _pending = pending;
         InitializeComponent();
-        WindowUi.Fit(this, capture?.Source.Handle ?? IntPtr.Zero);
+        Title = App.VersionedTitle;
+        WindowUi.Fit(this, heightFraction: 0.95);
         TaskTitle.MaxLength = TaskValues.TitleLimit;
         Details.MaxLength = TaskValues.DetailsLimit;
         SourceUrl.MaxLength = TaskValues.SourceUrlLimit;
@@ -62,6 +64,7 @@ public partial class ReviewWindow : Window
         if (pending is not null)
         {
             Heading.Text = "Edit pending task";
+            AiControls.Visibility = Visibility.Collapsed;
             var values = pending.Values;
             Apply(new TaskDraft(values.Title, values.Details, values.DueDate, TaskValues.NormalizeScope(values.Scope), values.Level), overwrite: true);
             SourceLabel.Text = values.SourceLabel;
@@ -161,6 +164,7 @@ public partial class ReviewWindow : Window
         AiStatus.Text = $"Drafting with {settings.Model}…";
         AiPreview.Visibility = Visibility.Collapsed;
         _suggestion = null;
+        ShowDateSuggestion(null);
         try
         {
             TaskDraft draft = await _app.Ai.DraftAsync(settings, excerpt, _today, request.Token);
@@ -168,6 +172,7 @@ public partial class ReviewWindow : Window
                 return;
 
             bool conflict = automatic && Apply(draft, overwrite: false);
+            ShowDateSuggestion(draft.SuggestedDueDate);
             if (!automatic || conflict)
             {
                 _suggestion = draft;
@@ -244,6 +249,26 @@ public partial class ReviewWindow : Window
         AiStatus.Text = "Suggestion applied.";
     }
 
+    private void ShowDateSuggestion(DueDateSuggestion? suggestion)
+    {
+        _dateSuggestion = suggestion;
+        AiDatePreview.Visibility = suggestion is null ? Visibility.Collapsed : Visibility.Visible;
+        if (suggestion is null)
+            return;
+        AiDateHeading.Text = $"AI due-date suggestion · {suggestion.Date:D}";
+        AiDateQuote.Text = $"“{suggestion.SourcePhrase}”";
+    }
+
+    private void UseSuggestedDate(object sender, RoutedEventArgs e)
+    {
+        if (_dateSuggestion is not { } suggestion)
+            return;
+        _invalidDueDate = false;
+        Due.SelectedDate = suggestion.Date.ToDateTime(TimeOnly.MinValue);
+        MarkEdited("due date");
+        ShowDateSuggestion(null);
+    }
+
     private async void ManualExcerptChanged(object sender, TextChangedEventArgs e)
     {
         if (!_ready)
@@ -251,6 +276,7 @@ public partial class ReviewWindow : Window
         _request?.Cancel();
         _suggestion = null;
         AiPreview.Visibility = Visibility.Collapsed;
+        ShowDateSuggestion(null);
         AiStatus.Text = "";
         _excerpt = ManualExcerpt.Text;
         var draft = TaskDraft.FromExcerpt(_excerpt, _today).WithReviewDefaults();
@@ -347,9 +373,9 @@ public partial class ReviewWindow : Window
             ExcerptPanel.BringIntoView();
     }
 
-    private void ArrangeImpact(object sender, SizeChangedEventArgs e)
+    private void ReviewSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_ready)
+        if (_ready && e.WidthChanged)
             ArrangeLayout();
     }
 
@@ -358,8 +384,8 @@ public partial class ReviewWindow : Window
         double scale = FontSize / 16;
         bool compactHeading = ActualWidth < 590 * scale;
         HeadingSecondColumn.Width = compactHeading ? new GridLength(0) : GridLength.Auto;
-        Grid.SetColumn(AiButton, compactHeading ? 0 : 1);
-        Grid.SetRow(AiButton, compactHeading ? 1 : 0);
+        Grid.SetColumn(AiControls, compactHeading ? 0 : 1);
+        Grid.SetRow(AiControls, compactHeading ? 1 : 0);
 
         bool compactImpact = ActualWidth < 710 * scale;
         ImpactSecondColumn.Width = compactImpact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
@@ -376,6 +402,8 @@ public partial class ReviewWindow : Window
         CancelButton.Content = compactFooter ? "Cancel" : "Cancel  ·  Esc";
         SaveButton.Content = compactFooter ? "Save task" : "Save task  ·  Ctrl+Enter";
     }
+
+    private void OpenAiSettings(object sender, RoutedEventArgs e) => _app.ShowSettings(1, owner: this);
 
     private void OpenSettings(object sender, RoutedEventArgs e) => _app.ShowSettings(owner: this);
 

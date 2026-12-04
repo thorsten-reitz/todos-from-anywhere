@@ -38,6 +38,18 @@ Check(TaskDraft.FromExcerpt("Follow up", today).WithReviewDefaults() is { Scope:
 Check(draft.WithReviewDefaults() is { Scope: "Team", Level: "Blocker" } &&
     TaskDraft.FromExcerpt("This is company-wide", today).Scope == "Company", "Explicit impact takes priority");
 
+const string offsiteTask = "Send the offsite agenda to the general channel until 10.12.2026";
+var december10 = new DateOnly(2026, 12, 10);
+Check(TaskDraft.FromExcerpt(offsiteTask, today) is { Title: "Send offsite agenda", Details: "Post it to the general channel" } offsite &&
+    offsite.DueDate == december10, "Channel task separates action, destination, and dotted deadline without AI");
+Check(TaskDraft.FromExcerpt("Send the file to #general no later than 2026-12-10", today)
+    is { Title: "Send file", Details: "Post it to #general" } channelTask && channelTask.DueDate == december10,
+    "Channel syntax and ISO deadline");
+Check(TaskDraft.FromExcerpt("Schick die Agenda bis 10.12.2026", today).DueDate == december10,
+    "German dotted deadline");
+Check(TaskDraft.FromExcerpt("Do not send the agenda until 10.12.2026", today).DueDate is null,
+    "A do-not-start-before date does not fill the deadline");
+
 const string notesPath = @"C:\Notes\Format proposal (final).txt";
 Check(SourceReference.EditorTitlePath("*" + notesPath + " - Notepad++", "Notepad++") == notesPath &&
     SourceReference.EditorTitlePath("Format proposal.txt - Notepad", "Notepad") is null,
@@ -222,6 +234,7 @@ finally
 int localPrompts = 0, hostedPrompts = 0;
 bool ollamaChatFails = false;
 string? aiDate = "2026-12-05";
+string? aiDateSource = null;
 const string response = """{"title":"Review checklist","details":"","due_date":"2026-12-05","scope":"Team","level":"Blocker"}""";
 string? sentExcerpt = null;
 using var local = new HttpClient(new Handler(async request =>
@@ -268,6 +281,8 @@ using var local = new HttpClient(new Handler(async request =>
                 answer.AsObject().Remove("due_date");
             else
                 answer["due_date"] = aiDate;
+            if (aiDateSource is not null)
+                answer["date_source"] = aiDateSource;
             return JsonResponse(new JsonObject { ["message"] = new JsonObject { ["content"] = answer.ToJsonString() } }.ToJsonString());
         default:
             throw new InvalidOperationException("Unexpected Ollama request");
@@ -326,6 +341,25 @@ Check((await ai.DraftAsync(ollama, datedTask, today, default)).DueDate == decemb
 aiDate = "11.12.2026";
 Check((await ai.DraftAsync(ollama, datedTask, today, default)).DueDate == december11,
     "An explicit date is retained when AI uses a local date format");
+aiDate = "2027-03-01";
+aiDateSource = "until 10.12.2026";
+Check(await ai.DraftAsync(ollama, offsiteTask, today, default)
+    is { Title: "Send offsite agenda", Details: "Post it to the general channel", SuggestedDueDate: null } aiOffsite &&
+    aiOffsite.DueDate == december10, "AI cannot replace the locally verified channel task and explicit date");
+const string ambiguousTask = "Send the offsite agenda by the end of next week";
+aiDate = "2026-12-11";
+aiDateSource = "by the end of next week";
+Check(await ai.DraftAsync(ollama, ambiguousTask, today, default)
+    is { DueDate: null, SuggestedDueDate: { SourcePhrase: "by the end of next week" } suggestion } &&
+    suggestion.Date == december11, "Ambiguous deadline stays separate and retains the exact source phrase");
+aiDateSource = "by Friday of next week";
+Check(await ai.DraftAsync(ollama, ambiguousTask, today, default) is { DueDate: null, SuggestedDueDate: null },
+    "An invented date quote produces no suggestion");
+aiDateSource = "offsite agenda";
+Check(await ai.DraftAsync(ollama, ambiguousTask, today, default) is { DueDate: null, SuggestedDueDate: null },
+    "An exact quote without a time expression produces no suggestion");
+Check(TaskDraft.DateSuggestion("Discuss the dates 10.12.2026 and 11.12.2026", today, "2026-12-11", "10.12.2026") is null,
+    "A proposed ISO date must agree with its parseable quoted date");
 ollamaChatFails = true;
 try
 {
