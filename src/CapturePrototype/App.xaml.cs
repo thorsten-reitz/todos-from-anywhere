@@ -32,6 +32,7 @@ public partial class App : Application
     private SlackSync _sync = null!;
     private HwndSource? _host;
     private Forms.NotifyIcon? _tray;
+    private Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
     private Forms.ToolStripMenuItem? _menuShortcut;
     private Forms.ToolStripMenuItem? _menuInbox;
@@ -44,6 +45,9 @@ public partial class App : Application
     private bool _busy;
     private bool _exitRequested;
     private bool _syncWarningShown;
+
+    internal static string VersionedTitle { get; } =
+        $"TODOs from anywhere v{typeof(App).Assembly.GetName().Version!.ToString(3)}";
 
     internal AppState State => _store.Current;
     internal InboxDestination? ReadyInbox => State.Inbox is { } inbox && inbox.Matches(State.Slack) ? inbox : null;
@@ -104,10 +108,13 @@ public partial class App : Application
         _menu.Items.Add("Settings", null, (_, _) => ShowSettings());
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add("Exit", null, (_, _) => RequestExit());
+        using (var icon = GetResourceStream(new Uri("Assets/App.ico", UriKind.Relative)).Stream)
+            _trayIcon = new Icon(icon, Forms.SystemInformation.SmallIconSize);
+
         _tray = new Forms.NotifyIcon
         {
             Text = "TODOs from anywhere",
-            Icon = SystemIcons.Application,
+            Icon = _trayIcon,
             ContextMenuStrip = _menu,
             Visible = true
         };
@@ -376,6 +383,7 @@ public partial class App : Application
             _tray.Visible = false;
             _tray.Dispose();
         }
+        _trayIcon?.Dispose();
         _menu?.Dispose();
         _host?.Dispose();
         _slackClient.Dispose();

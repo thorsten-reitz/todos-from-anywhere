@@ -20,6 +20,7 @@
         <sys:Double x:Key="HeadingSize">28</sys:Double>
 
         <Style TargetType="Window">
+            <Setter Property="Icon" Value="pack://application:,,,/Assets/App.ico"/>
             <Setter Property="FontFamily" Value="Segoe UI"/>
             <Setter Property="FontSize" Value="{DynamicResource BodySize}"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
