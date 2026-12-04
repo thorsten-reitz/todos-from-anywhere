@@ -166,6 +166,7 @@ finally
 }
 
 int localPrompts = 0, hostedPrompts = 0;
+bool ollamaChatFails = false;
 const string response = """{"title":"Review checklist","details":"","due_date":"2026-12-05","scope":"Team","level":"Blocker"}""";
 string? sentExcerpt = null;
 using var local = new HttpClient(new Handler(async request =>
@@ -176,13 +177,26 @@ using var local = new HttpClient(new Handler(async request =>
         case "/api/tags":
             return JsonResponse("""
                 {"models":[
+                  {"name":"unverified:latest","size":123,"digest":"e"},
+                  {"name":"gemma4:e4b","size":9608350718,"digest":"g","details":{"format":"gguf"}},
                   {"name":"local:latest","size":123,"digest":"a"},
                   {"name":"remote-alias:latest","size":123,"digest":"b"},
                   {"name":"example:cloud","size":123,"digest":"c"},
-                  {"name":"embed:latest","size":123,"digest":"d"}]}
+                  {"name":"embed:latest","size":123,"digest":"d"},
+                  {"name":"tagged-remote:latest","size":123,"digest":"r","details":{"format":"gguf"},
+                    "remote_model":"provider-model"},
+                  {"name":"tagged-embedding:latest","size":123,"digest":"f","details":{"format":"gguf"},
+                    "capabilities":["embedding"]},
+                  {"name":"removed:latest","size":123,"digest":"h","details":{"format":"gguf"}}]}
                 """);
         case "/api/show":
             var model = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["model"]!.GetValue<string>();
+            if (model is "unverified:latest" or "gemma4:e4b")
+                return JsonResponse("""{"error":"Could not load model metadata"}""", HttpStatusCode.InternalServerError);
+            if (model == "removed:latest")
+                return JsonResponse("""{"error":"Model not found"}""", HttpStatusCode.NotFound);
+            Check(model is not ("tagged-remote:latest" or "tagged-embedding:latest" or "example:cloud"),
+                "Ollama skips metadata checks for entries already excluded by the list");
             return JsonResponse(model switch
             {
                 "local:latest" => """{"details":{"format":"gguf"},"capabilities":["completion"]}""",
@@ -192,6 +206,8 @@ using var local = new HttpClient(new Handler(async request =>
         case "/api/chat":
             localPrompts++;
             sentExcerpt = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["messages"]![1]!["content"]!.GetValue<string>();
+            if (ollamaChatFails)
+                return JsonResponse("""{"error":"Model runner failed to load"}""", HttpStatusCode.InternalServerError);
             return JsonResponse(new JsonObject { ["message"] = new JsonObject { ["content"] = response } }.ToJsonString());
         default:
             throw new InvalidOperationException("Unexpected Ollama request");
@@ -226,12 +242,36 @@ using var hosted = new HttpClient(new Handler(async request =>
 }));
 var ai = new AiDrafting(local, hosted);
 var ollama = new AiSettings(AiProvider.Ollama, "local:latest");
-Check((await ai.LoadModelsAsync(ollama, default)).SequenceEqual(["local:latest"]), "Cloud aliases and embedding models are excluded");
+var models = await ai.LoadModelsAsync(ollama, default);
+Check(models.Names.SequenceEqual(["gemma4:e4b", "local:latest"]),
+    "A failed metadata request preserves verified models and entries with downloaded weights");
+Check(models.Warning?.Contains("Ollama POST /api/show returned HTTP 500. Could not load model metadata") == true,
+    "Unverified entries report the metadata endpoint and response");
+Check(localPrompts == 0 && hostedPrompts == 0, "Model discovery sends no prompt");
 await Reject<AiException>(() => ai.DraftAsync(ollama with { Model = "remote-alias:latest", Automatic = true },
     AiDrafting.Sample, today, default), "Cloud-backed Ollama alias cannot receive a capture");
+await Reject<AiException>(() => ai.DraftAsync(ollama with { Model = "unverified:latest", Automatic = true },
+    AiDrafting.Sample, today, default), "An unverified model cannot receive a capture");
+await Reject<AiException>(() => ai.DraftAsync(ollama with { Model = "tagged-remote:latest", Automatic = true },
+    AiDrafting.Sample, today, default), "A remote alias in the installed list cannot use local weights as a fallback");
 Check(localPrompts == 0 && hostedPrompts == 0, "Local model failure sends no excerpt");
 Check((await ai.DraftAsync(ollama, AiDrafting.Sample, today, default)).Level == "Blocker" &&
     sentExcerpt == AiDrafting.Sample && localPrompts == 1, "Verified Ollama can draft locally");
+var gemma = ollama with { Model = "gemma4:e4b" };
+Check((await ai.DraftAsync(gemma, AiDrafting.Sample, today, default)).Title == "Review checklist" &&
+    sentExcerpt == AiDrafting.Sample && localPrompts == 2, "The installed model can pass Test model despite /api/show HTTP 500");
+ollamaChatFails = true;
+try
+{
+    await ai.DraftAsync(gemma, AiDrafting.Sample, today, default);
+    throw new InvalidOperationException("Expected a chat error");
+}
+catch (AiException ex)
+{
+    Check(ex.Status == HttpStatusCode.InternalServerError &&
+        ex.Message.Contains("Ollama POST /api/chat returned HTTP 500. Model runner failed to load"),
+        "Inference failure identifies the chat endpoint and Ollama's error");
+}
 var unsupported = await ai.DraftAsync(new AiSettings(AiProvider.OpenAI, "gpt-test", ApiKey: "test-key"),
     "Send it soon", today, default);
 Check(unsupported is { DueDate: null, Level: null, Scope: null } && sentExcerpt == "Send it soon",
@@ -240,7 +280,7 @@ await ai.DraftAsync(new AiSettings(AiProvider.Claude, "claude-test", ApiKey: "te
 Check(hostedPrompts == 2 && sentExcerpt == AiDrafting.Sample, "Claude sends only the excerpt as user content");
 Console.WriteLine($"Passed {passed} application checks.");
 
-static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+static HttpResponseMessage JsonResponse(string json, HttpStatusCode status = HttpStatusCode.OK) => new(status)
 {
     Content = new StringContent(json, Encoding.UTF8, "application/json")
 };

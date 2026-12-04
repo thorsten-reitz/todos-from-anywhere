@@ -23,9 +23,12 @@ internal sealed record AiSettings(AiProvider Provider = AiProvider.Ollama, strin
     };
 }
 
+internal sealed record ModelDiscovery(string[] Names, string? Warning = null);
+
 internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
 {
     internal const string Sample = "Please review the onboarding checklist by tomorrow. This blocks the onboarding team.";
+    private static readonly AiSettings OllamaProvider = new(AiProvider.Ollama);
     private static readonly Uri OpenAI = new("https://api.openai.com/v1/");
     private static readonly Uri Anthropic = new("https://api.anthropic.com/v1/");
 
@@ -45,25 +48,13 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
         additionalProperties = false
     };
 
-    internal async Task<string[]> LoadModelsAsync(AiSettings settings, CancellationToken ct)
+    internal async Task<ModelDiscovery> LoadModelsAsync(AiSettings settings, CancellationToken ct)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         switch (settings.Provider)
         {
             case AiProvider.Ollama:
-                foreach (string name in await InstalledAsync(settings, ct))
-                {
-                    try
-                    {
-                        if (await IsLocalTextModelAsync(settings with { Model = name }, ct))
-                            names.Add(name);
-                    }
-                    catch (AiException ex) when (ex.Status == HttpStatusCode.NotFound)
-                    {
-                        // The model may have been removed since /api/tags.
-                    }
-                }
-                break;
+                return await DiscoverOllamaAsync(Ollama(settings.Port), ct);
             case AiProvider.OpenAI:
                 var openAi = await SendAsync(settings, OpenAI, "models", null, ct);
                 foreach (var model in openAi.Array("data"))
@@ -85,7 +76,7 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
                 }
                 break;
         }
-        return names.Order(StringComparer.Ordinal).ToArray();
+        return new ModelDiscovery(names.Order(StringComparer.Ordinal).ToArray());
     }
 
     internal async Task<TaskDraft> DraftAsync(AiSettings settings, string excerpt, DateOnly today, CancellationToken ct)
@@ -104,10 +95,11 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
         switch (settings.Provider)
         {
             case AiProvider.Ollama:
-                if (!(await InstalledAsync(settings, ct)).Contains(settings.Model, StringComparer.Ordinal) ||
-                    !await IsLocalTextModelAsync(settings, ct))
-                    throw new AiException("Ollama could not verify this model as local. Choose an installed text model in Settings.");
-                var ollama = await SendAsync(settings, Ollama(settings.Port), "api/chat", new
+                Uri endpoint = Ollama(settings.Port);
+                var installed = (await InstalledAsync(endpoint, ct)).FirstOrDefault(model => model.Name == settings.Model);
+                if (installed is null || !await CanUseOllamaModelAsync(endpoint, installed, ct))
+                    throw new AiException("Ollama could not verify this model as a local text model. Choose another installed model in Settings.");
+                var ollama = await SendAsync(settings, endpoint, "api/chat", new
                 {
                     model = settings.Model, stream = false, format = Schema,
                     messages = new[] { new { role = "system", content = instructions }, new { role = "user", content = excerpt } },
@@ -176,28 +168,92 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
         }
     }
 
-    private async Task<string[]> InstalledAsync(AiSettings settings, CancellationToken ct)
+    private async Task<ModelDiscovery> DiscoverOllamaAsync(Uri endpoint, CancellationToken ct)
     {
-        var tags = await SendAsync(settings, Ollama(settings.Port), "api/tags", null, ct);
-        return tags.Array("models")
-            .Where(model => model.Property("size") is { ValueKind: JsonValueKind.Number } size &&
-                size.TryGetInt64(out long length) && length > 0 && model.String("digest") is { Length: > 0 } &&
-                IsLocalMetadata(model))
-            .Select(model => model.String("name") ?? model.String("model") ?? "")
-            .Where(name => name.Length > 0 && !Regex.IsMatch(name, @"(?:[:.\-]|^)cloud(?:[:.\-]|$)", RegexOptions.IgnoreCase))
-            .ToArray();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        string? warning = null;
+        foreach (var model in await InstalledAsync(endpoint, ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (await CanUseOllamaModelAsync(endpoint, model, ct))
+                    names.Add(model.Name);
+            }
+            catch (AiException ex) when (ex.Status == HttpStatusCode.NotFound)
+            {
+                // The model may have been removed since /api/tags.
+            }
+            catch (AiException ex)
+            {
+                warning ??= $"Could not check {model.Name}. {ex.Message}";
+            }
+        }
+        return new ModelDiscovery(names.Order(StringComparer.Ordinal).ToArray(), warning);
     }
 
-    private async Task<bool> IsLocalTextModelAsync(AiSettings settings, CancellationToken ct)
+    private sealed record InstalledModel(string Name, bool HasLocalWeights, bool? SupportsCompletion);
+
+    private async Task<InstalledModel[]> InstalledAsync(Uri endpoint, CancellationToken ct)
     {
-        var show = await SendAsync(settings, Ollama(settings.Port), "api/show", new { model = settings.Model }, ct);
-        return IsLocalMetadata(show) && show.Property("details").String("format") is { Length: > 0 } &&
-            show.Array("capabilities").Any(capability => capability.ValueKind == JsonValueKind.String &&
-                capability.GetString() == "completion");
+        var tags = await SendAsync(OllamaProvider, endpoint, "api/tags", null, ct);
+        if (tags.Property("models").ValueKind != JsonValueKind.Array)
+            throw new AiException("Ollama GET /api/tags did not return a model list.");
+
+        var installed = new List<InstalledModel>();
+        foreach (var model in tags.Array("models"))
+        {
+            string name = model.String("name") ?? model.String("model") ?? "";
+            if (string.IsNullOrWhiteSpace(name) ||
+                Regex.IsMatch(name, @"(?:[:.\-]|^)cloud(?:[:.\-]|$)", RegexOptions.IgnoreCase) ||
+                !IsLocalMetadata(model) ||
+                model.Property("size") is not { ValueKind: JsonValueKind.Number } size ||
+                !size.TryGetInt64(out long length) || length <= 0 ||
+                model.String("digest") is not { Length: > 0 })
+                continue;
+
+            installed.Add(new InstalledModel(name, HasLocalWeights(model), SupportsCompletion(model)));
+        }
+        return installed.ToArray();
     }
+
+    private async Task<bool> CanUseOllamaModelAsync(Uri endpoint, InstalledModel model, CancellationToken ct)
+    {
+        if (model.SupportsCompletion == false)
+            return false;
+
+        try
+        {
+            var show = await SendAsync(OllamaProvider, endpoint, "api/show", new { model = model.Name }, ct);
+            return IsLocalMetadata(show) && (HasLocalWeights(show) || model.HasLocalWeights) &&
+                (SupportsCompletion(show) ?? model.SupportsCompletion) == true;
+        }
+        catch (AiException ex) when (ex.Status is >= HttpStatusCode.InternalServerError && model.HasLocalWeights)
+        {
+            // /api/tags describes the downloaded weights and marks remote aliases. If Ollama
+            // cannot expand that metadata, the test draft checks whether the model supports chat.
+            return true;
+        }
+    }
+
+    private static bool? SupportsCompletion(JsonElement model)
+    {
+        if (model.Property("capabilities") is not { ValueKind: JsonValueKind.Array } capabilities ||
+            capabilities.GetArrayLength() == 0)
+            return null;
+
+        return capabilities.EnumerateArray().Any(capability =>
+            capability.ValueKind == JsonValueKind.String && capability.GetString() == "completion");
+    }
+
+    private static bool HasLocalWeights(JsonElement model) =>
+        model.Property("details").String("format") is "gguf" or "safetensors";
 
     private static bool IsLocalMetadata(JsonElement model) =>
-        string.IsNullOrEmpty(model.String("remote_model")) && string.IsNullOrEmpty(model.String("remote_host"));
+        IsEmpty(model.Property("remote_model")) && IsEmpty(model.Property("remote_host"));
+
+    private static bool IsEmpty(JsonElement value) => value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ||
+        value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString());
 
     private static bool IsOpenAITextModel(string id) =>
         (id.StartsWith("gpt-", StringComparison.Ordinal) || Regex.IsMatch(id, @"\Ao\d(?:-|$)")) &&
@@ -229,6 +285,18 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
             using var response = await (settings.IsHosted ? hosted : loopback).SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
+                if (settings.Provider == AiProvider.Ollama)
+                {
+                    string action = path switch
+                    {
+                        "api/tags" => "Check that Ollama is running on the configured port.",
+                        "api/show" => "Check the model in Ollama or choose another installed model.",
+                        _ => $"Check that {settings.Model} runs in Ollama."
+                    };
+                    string? reason = await ReadOllamaErrorAsync(response.Content, ct);
+                    string message = $"Ollama {request.Method} /{path} returned HTTP {(int)response.StatusCode}.";
+                    throw new AiException($"{message} {reason ?? action}", response.StatusCode);
+                }
                 string explanation = response.StatusCode switch
                 {
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Check your API key and model access.",
@@ -256,6 +324,26 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
         catch (JsonException)
         {
             throw new AiException($"{settings.Name} returned a response that could not be read.");
+        }
+    }
+
+    private static async Task<string?> ReadOllamaErrorAsync(HttpContent content, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is > 4096)
+            return null;
+        try
+        {
+            await using var stream = await content.ReadAsStreamAsync(ct);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var error = document.RootElement.String("error");
+            if (string.IsNullOrWhiteSpace(error))
+                return null;
+            string line = Regex.Replace(error, @"[\s\p{C}]+", " ").Trim();
+            return line.Length == 0 ? null : TaskDraft.TrimTo(line, 240);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 }

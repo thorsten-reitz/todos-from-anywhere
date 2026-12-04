@@ -272,7 +272,8 @@ public partial class SettingsWindow : Window
 
     private Task RefreshModelsAsync() => RunAiAsync("Looking for models…", async (settings, ct) =>
     {
-        string[] models = await _app.Ai.LoadModelsAsync(settings, ct);
+        var discovery = await _app.Ai.LoadModelsAsync(settings, ct);
+        string[] models = discovery.Names;
         if (_closed)
             return;
         _settingAiFields = true;
@@ -284,6 +285,8 @@ public partial class SettingsWindow : Window
                 ? "No local text models found. Install a text model in Ollama, then load models again."
                 : "No compatible text models were listed for this key."
             : "Choose a model and test it with the sample excerpt.";
+        if (discovery.Warning is string warning)
+            ModelStatus.Text = models.Length > 0 ? $"{ModelStatus.Text}{Environment.NewLine}{warning}" : warning;
     });
 
     private async void TestModel(object sender, RoutedEventArgs e) => await RunAiAsync("Drafting a task from the built-in sample…",
