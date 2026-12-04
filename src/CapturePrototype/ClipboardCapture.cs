@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace CapturePrototype;
+namespace TodosFromAnywhere;
 
 internal sealed record CopyResult(string? Text, CapturedUrl? Url, string Status, bool ClipboardRestoreFailed = false);
 

@@ -1,0 +1,50 @@
+<Window x:Class="TodosFromAnywhere.PendingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource {x:Type Window}}"
+        Title="Pending tasks · TODOs from anywhere" Width="680" Height="530" MinWidth="340" MinHeight="310"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="24,18,24,12">
+            <TextBlock Text="Pending tasks" Style="{StaticResource Heading}"/>
+            <TextBlock x:Name="ListStatus" Style="{StaticResource Hint}" Margin="0,4,0,0"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <ListBox x:Name="Tasks" Grid.Row="1" Margin="24,0,24,0" BorderBrush="{DynamicResource Rule}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.PanningMode="VerticalOnly"
+                 SelectionChanged="TaskSelected">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Padding" Value="10,8"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel>
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Destination}" TextWrapping="Wrap" FontSize="{DynamicResource SmallSize}"/>
+                        <TextBlock Text="{Binding State}" TextWrapping="Wrap" FontSize="{DynamicResource SmallSize}"/>
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <Border Grid.Row="2" Background="{DynamicResource Navy}" Margin="0,14,0,0" Padding="24,10">
+            <StackPanel>
+                <TextBlock x:Name="ActionStatus" Visibility="Collapsed" Foreground="#FFD2BF" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" Margin="0,0,0,6"/>
+                <WrapPanel>
+                    <Button x:Name="EditButton" Content="Edit" Click="EditTask" Style="{StaticResource FooterButton}" Margin="0,0,8,5"/>
+                    <Button x:Name="RemoveButton" Content="Remove" Click="RemoveTask" Style="{StaticResource FooterButton}" Margin="0,0,8,5"/>
+                    <Button x:Name="RetryButton" Content="Check and retry" Click="RetryTask" Style="{StaticResource FooterButton}" Margin="0,0,8,5"/>
+                    <Button Content="Done" Click="ClosePending" Style="{StaticResource FooterButton}" Margin="0,0,8,5"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

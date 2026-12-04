@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace CapturePrototype;
+namespace TodosFromAnywhere;
 
 internal static class Native
 {

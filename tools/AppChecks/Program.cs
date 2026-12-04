@@ -1,0 +1,270 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using TodosFromAnywhere.Core;
+
+int passed = 0;
+void Check(bool result, string description)
+{
+    if (!result)
+        throw new InvalidOperationException(description);
+    passed++;
+}
+
+async Task Reject<T>(Func<Task> action, string description) where T : Exception
+{
+    try { await action(); }
+    catch (T) { passed++; return; }
+    throw new InvalidOperationException(description);
+}
+
+var today = new DateOnly(2026, 12, 4);
+var draft = TaskDraft.FromExcerpt(AiDrafting.Sample, today);
+Check(draft.Title.StartsWith("review", StringComparison.Ordinal), "Action-oriented local title");
+Check(draft.DueDate == today.AddDays(1) && draft.Scope == "Team" && draft.Level == "Blocker", "Explicit local date and impact");
+Check(TaskDraft.FromExcerpt("Send it soon. It is not a blocker.", today) is { DueDate: null, Scope: null, Level: null },
+    "No unsupported date or impact");
+Check(TaskDraft.FromExcerpt("Submit by 18 December 2026.", today).DueDate == new DateOnly(2026, 12, 18), "Explicit calendar date");
+
+const string listUrl = "https://app.slack.com/lists/TWORK/FDEMO";
+Check(InboxDestination.ListIdFromUrl(listUrl, "TWORK") == "FDEMO", "Existing list link");
+await Reject<InvalidOperationException>(() => Task.Run(() => InboxDestination.ListIdFromUrl(listUrl, "TOTHER")),
+    "Reject list URL from a different workspace");
+
+string scratch = Path.Combine(Path.GetTempPath(), "todos-checks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(scratch);
+try
+{
+    using var cipher = Aes.Create();
+    string file = Path.Combine(scratch, "state.dat");
+    StateStore Load() => new(file, bytes =>
+    {
+        byte[] iv = RandomNumberGenerator.GetBytes(16);
+        return [.. iv, .. cipher.EncryptCbc(bytes, iv)];
+    }, bytes => cipher.DecryptCbc(bytes.AsSpan(16), bytes.AsSpan(0, 16)));
+    var store = Load();
+    var session = new SlackSession("test-user-token", "UAUTHOR", "TWORK", "Workspace");
+    var inbox = new InboxDestination(session.WorkspaceId, session.UserId, "FDEMO", session.WorkspaceName, "Inbox", listUrl);
+    store.Update(state => state with { Slack = session, Inbox = inbox, ClientId = "123.456" });
+
+    bool online = false, isPrivate = true, loseResponse = false, holdResponse = false, archived = false;
+    int creates = 0;
+    string? remoteCapture = null;
+    JsonNode? sentFields = null;
+    var responseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var http = new HttpClient(new Handler(async request =>
+    {
+        if (!online)
+            throw new HttpRequestException(HttpRequestError.NameResolutionError, "Offline");
+        string path = request.RequestUri!.AbsolutePath.Split('/')[^1];
+        string text = await request.Content!.ReadAsStringAsync();
+        if (path == "oauth.v2.access")
+        {
+            Check(text.Contains("grant_type=refresh_token") && text.Contains("refresh_token=test-refresh") &&
+                !text.Contains("client_secret"), "Refresh uses PKCE public client credentials");
+            return JsonResponse("""{"ok":true,"access_token":"rotated","refresh_token":"test-rotated","expires_in":43200}""");
+        }
+        var body = JsonNode.Parse(text)!;
+        Check(body["list_id"]?.GetValue<string>() == inbox.ListId, "Writes stay bound to their original list");
+        if (path == "slackLists.items.list")
+        {
+            if (body["include_list"]?.GetValue<bool>() == true)
+                return JsonResponse(InboxResponse(isPrivate));
+            if (body["archived"]?.GetValue<bool>() != archived || remoteCapture is null)
+                return JsonResponse("""{"ok":true,"items":[],"response_metadata":{"next_cursor":""}}""");
+            if (body["cursor"]?.GetValue<string>() == "")
+                return JsonResponse("""{"ok":true,"items":[],"response_metadata":{"next_cursor":"second-page"}}""");
+            return JsonResponse($$$"""
+                {"ok":true,"items":[{"id":"RecDone","list_id":"FDEMO",
+                "fields":[{"column_id":"CID","text":"{{{remoteCapture}}}"}]}],"response_metadata":{"next_cursor":""}}
+                """);
+        }
+        if (path != "slackLists.items.create")
+            throw new InvalidOperationException("Unexpected Slack request.");
+        creates++;
+        sentFields = body["initial_fields"];
+        remoteCapture = sentFields!.AsArray().Single(field => field!["column_id"]!.GetValue<string>() == "CID")!
+            ["rich_text"]![0]!["elements"]![0]!["elements"]![0]!["text"]!.GetValue<string>();
+        if (holdResponse)
+        {
+            requestStarted.SetResult();
+            await responseGate.Task;
+        }
+        if (loseResponse)
+            throw new HttpRequestException(HttpRequestError.ResponseEnded, "Response interrupted");
+        return JsonResponse("""{"ok":true,"item":{"id":"RecCreated"}}""");
+    }));
+    var api = new SlackApi(http);
+    var sync = new SlackSync(store, api);
+    var values = new TaskValues("Review sample", "", null, null, null, "", "Slack · Sample");
+    var first = sync.Enqueue(values);
+    await sync.SyncAsync(default);
+    Check(creates == 0 && store.Current.Tasks.Single().Delivery == Delivery.Waiting, "Offline tasks stay queued");
+    Check(!Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains(values.Title, StringComparison.Ordinal),
+        "Protected storage does not hold plaintext");
+    store = Load();
+    Check(store.Current.Tasks.Single().Id == first.Id && store.Current.Tasks.Single().Values == values,
+        "Queued task persists across restart");
+
+    store.Update(state => state with { Slack = session with { UserId = "UDIFFERENT" },
+        Tasks = state.Tasks.Select(task => task with { RetryAfter = default }).ToArray() });
+    online = true;
+    sync = new SlackSync(store, api);
+    await sync.SyncAsync(default);
+    Check(creates == 0, "Different Slack user's credentials cannot send a queued task");
+    store.Update(state => state with { Slack = session with { RefreshToken = "test-refresh", ExpiresAt = DateTimeOffset.UtcNow } });
+
+    isPrivate = false;
+    await sync.SyncAsync(default);
+    Check(creates == 0 && store.Current.Slack?.RefreshToken == "test-rotated", "Refresh is saved and a public list receives no task");
+    store.Update(state => state with { Tasks = state.Tasks.Select(task => task with { RetryAfter = default }).ToArray() });
+    isPrivate = true;
+    holdResponse = true;
+    Task sending = sync.SyncAsync(default);
+    await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await sync.SyncAsync(default);
+    await Reject<InvalidOperationException>(() => Task.Run(() => sync.Remove(first.Id)), "Cannot remove a task during its write");
+    Check(creates == 1 && Load().Current.Tasks.Single().Delivery == Delivery.Uncertain,
+        "One create in flight and uncertainty is persisted before save confirmation");
+    holdResponse = false;
+    responseGate.SetResult();
+    await sending;
+    Check(store.Current.Tasks.Length == 0, "Successful write removes the queue item");
+    Check(sentFields?.AsArray().Count == 4, "Optional empty fields are omitted and source context is retained");
+
+    var interrupted = sync.Enqueue(values with { SourceUrl = "https://example.com/task", DueDate = today });
+    loseResponse = true;
+    await sync.SyncAsync(default);
+    Check(creates == 2 && store.Current.Tasks.Single().Delivery == Delivery.Uncertain, "Interrupted write remains uncertain");
+    store = Load();
+    store.Update(state => state with { Tasks = state.Tasks.Select(task => task with { RetryAfter = default }).ToArray() });
+    sync = new SlackSync(store, api);
+    archived = true;
+    await sync.SyncAsync(default);
+    Check(creates == 2 && store.Current.Tasks.Length == 0 && remoteCapture == interrupted.Id,
+        "Paginated archived read-back reconciles an interrupted write without creating a duplicate");
+
+    var uncertain = sync.Enqueue(values);
+    await sync.SyncAsync(default);
+    remoteCapture = null;
+    store.Update(state => state with { Tasks = state.Tasks.Select(task => task with { RetryAfter = default }).ToArray() });
+    sync = new SlackSync(store, api);
+    await sync.SyncAsync(default);
+    Check(creates == 3 && store.Current.Tasks.Single() is { CheckedAbsent: true, Delivery: Delivery.Uncertain },
+        "An absent capture ID does not trigger a blind retry");
+    loseResponse = false;
+    sync.RetryUncertain(uncertain.Id);
+    await sync.SyncAsync(default);
+    Check(creates == 4 && store.Current.Tasks.Length == 0 && remoteCapture == uncertain.Id,
+        "An explicit retry reconciles first and retains the original capture ID");
+}
+finally
+{
+    Directory.Delete(scratch, recursive: true);
+}
+
+int localPrompts = 0, hostedPrompts = 0;
+const string response = """{"title":"Review checklist","details":"","due_date":"2026-12-05","scope":"Team","level":"Blocker"}""";
+string? sentExcerpt = null;
+using var local = new HttpClient(new Handler(async request =>
+{
+    Check(request.RequestUri!.Host == "127.0.0.1" && request.Headers.Authorization is null, "Ollama stays on loopback without credentials");
+    switch (request.RequestUri.AbsolutePath)
+    {
+        case "/api/tags":
+            return JsonResponse("""
+                {"models":[
+                  {"name":"local:latest","size":123,"digest":"a"},
+                  {"name":"remote-alias:latest","size":123,"digest":"b"},
+                  {"name":"example:cloud","size":123,"digest":"c"},
+                  {"name":"embed:latest","size":123,"digest":"d"}]}
+                """);
+        case "/api/show":
+            var model = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["model"]!.GetValue<string>();
+            return JsonResponse(model switch
+            {
+                "local:latest" => """{"details":{"format":"gguf"},"capabilities":["completion"]}""",
+                "remote-alias:latest" => """{"remote_host":"https://ollama.com","details":{"format":"gguf"},"capabilities":["completion"]}""",
+                _ => """{"details":{"format":"gguf"},"capabilities":["embedding"]}"""
+            });
+        case "/api/chat":
+            localPrompts++;
+            sentExcerpt = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["messages"]![1]!["content"]!.GetValue<string>();
+            return JsonResponse(new JsonObject { ["message"] = new JsonObject { ["content"] = response } }.ToJsonString());
+        default:
+            throw new InvalidOperationException("Unexpected Ollama request");
+    }
+}));
+using var hosted = new HttpClient(new Handler(async request =>
+{
+    Check(request.Headers.Authorization?.Parameter == "test-key", "Hosted API uses the selected user's token");
+    var requestBody = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!;
+    if (request.RequestUri!.Host == "api.openai.com")
+    {
+        Check(requestBody["store"]!.GetValue<bool>() == false, "Disable Responses API storage");
+        sentExcerpt = requestBody["input"]?.GetValue<string>();
+        hostedPrompts++;
+        return JsonResponse(new JsonObject
+        {
+            ["status"] = "completed",
+            ["output"] = new JsonArray(new JsonObject
+            {
+                ["content"] = new JsonArray(new JsonObject { ["type"] = "output_text", ["text"] = response })
+            })
+        }.ToJsonString());
+    }
+    Check(request.RequestUri.Host == "api.anthropic.com", "Claude request goes to Anthropic");
+    sentExcerpt = requestBody["messages"]![0]!["content"]!.GetValue<string>();
+    hostedPrompts++;
+    return JsonResponse(new JsonObject
+    {
+        ["stop_reason"] = "end_turn",
+        ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = response })
+    }.ToJsonString());
+}));
+var ai = new AiDrafting(local, hosted);
+var ollama = new AiSettings(AiProvider.Ollama, "local:latest");
+Check((await ai.LoadModelsAsync(ollama, default)).SequenceEqual(["local:latest"]), "Cloud aliases and embedding models are excluded");
+await Reject<AiException>(() => ai.DraftAsync(ollama with { Model = "remote-alias:latest", Automatic = true },
+    AiDrafting.Sample, today, default), "Cloud-backed Ollama alias cannot receive a capture");
+Check(localPrompts == 0 && hostedPrompts == 0, "Local model failure sends no excerpt");
+Check((await ai.DraftAsync(ollama, AiDrafting.Sample, today, default)).Level == "Blocker" &&
+    sentExcerpt == AiDrafting.Sample && localPrompts == 1, "Verified Ollama can draft locally");
+var unsupported = await ai.DraftAsync(new AiSettings(AiProvider.OpenAI, "gpt-test", ApiKey: "test-key"),
+    "Send it soon", today, default);
+Check(unsupported is { DueDate: null, Level: null, Scope: null } && sentExcerpt == "Send it soon",
+    "Hosted AI sends only selected content and rejects unsupported date and impact");
+await ai.DraftAsync(new AiSettings(AiProvider.Claude, "claude-test", ApiKey: "test-key"), AiDrafting.Sample, today, default);
+Check(hostedPrompts == 2 && sentExcerpt == AiDrafting.Sample, "Claude sends only the excerpt as user content");
+Console.WriteLine($"Passed {passed} application checks.");
+
+static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+{
+    Content = new StringContent(json, Encoding.UTF8, "application/json")
+};
+
+static string InboxResponse(bool isPrivate) => $$$$"""
+{"ok":true,"items":[],"list":{"id":"FDEMO","title":"Inbox","user":"UAUTHOR","is_public":{{{{(!isPrivate).ToString().ToLowerInvariant()}}}},
+"editable":true,"public_url_shared":false,"org_or_workspace_access":"none","permalink":"https://app.slack.com/lists/TWORK/FDEMO",
+"list_metadata":{"schema":[
+  {"id":"TITLE","key":"title","type":"text"},
+  {"id":"DETAILS","key":"details","type":"rich_text"},
+  {"id":"DUE","type":"todo_due_date"},
+  {"id":"DONE","type":"todo_completed"},
+  {"id":"SOURCE","key":"source","type":"link"},
+  {"id":"CONTEXT","key":"source_label","type":"text"},
+  {"id":"CID","key":"capture_id","type":"text"},
+  {"id":"SCOPE","key":"impact_scope","type":"select","options":{"choices":[
+    {"label":"Me","value":"me"},{"label":"Team","value":"team"},{"label":"Company-wide","value":"company"}]}},
+  {"id":"LEVEL","key":"impact_level","type":"select","options":{"choices":[
+    {"label":"Nice to have","value":"nice"},{"label":"Important","value":"important"},{"label":"Blocker","value":"blocker"}]}}
+]}}}
+""";
+
+sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handle) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        handle(request);
+}
