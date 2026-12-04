@@ -63,7 +63,7 @@ public partial class ReviewWindow : Window
         {
             Heading.Text = "Edit pending task";
             var values = pending.Values;
-            Apply(new TaskDraft(values.Title, values.Details, values.DueDate, values.Scope, values.Level), overwrite: true);
+            Apply(new TaskDraft(values.Title, values.Details, values.DueDate, TaskValues.NormalizeScope(values.Scope), values.Level), overwrite: true);
             SourceLabel.Text = values.SourceLabel;
             SourceUrl.Text = values.SourceUrl;
             ShowExcerpt.Visibility = Visibility.Collapsed;
@@ -82,7 +82,7 @@ public partial class ReviewWindow : Window
                 ManualExcerpt.ToolTip = CaptureStatus.Text;
                 ShowExcerpt.Visibility = Visibility.Collapsed;
             }
-            Apply(TaskDraft.FromExcerpt(_excerpt, _today), overwrite: true);
+            Apply(TaskDraft.FromExcerpt(_excerpt, _today).WithReviewDefaults(), overwrite: true);
         }
 
         TaskTitle.TextChanged += (_, _) => MarkEdited("title");
@@ -253,14 +253,10 @@ public partial class ReviewWindow : Window
         AiPreview.Visibility = Visibility.Collapsed;
         AiStatus.Text = "";
         _excerpt = ManualExcerpt.Text;
-        var draft = TaskDraft.FromExcerpt(_excerpt, _today);
+        var draft = TaskDraft.FromExcerpt(_excerpt, _today).WithReviewDefaults();
         _applying = true;
         if (!_edited.Contains("due date"))
             Due.SelectedDate = null;
-        if (!_edited.Contains("scope"))
-            Select(ScopeTiles(), TaskValues.Scopes, null);
-        if (!_edited.Contains("level"))
-            Select(LevelTiles(), TaskValues.Levels, null);
         _applying = false;
         Apply(draft, overwrite: false);
         UpdateContext();
@@ -311,12 +307,25 @@ public partial class ReviewWindow : Window
     {
         SourceSummary.Text = !string.IsNullOrWhiteSpace(SourceLabel.Text) ? SourceLabel.Text.Trim()
             : string.IsNullOrWhiteSpace(SourceUrl.Text) ? "Add a source link or context" : SourceUrl.Text.Trim();
-        OpenSource.Visibility = TaskValues.WebLink(SourceUrl.Text.Trim()) is null ? Visibility.Collapsed : Visibility.Visible;
+        string text = SourceUrl.Text.Trim();
+        string? path = SourceReference.FilePath(text);
+        SourceAddress.Text = path ?? text;
+        SourceAddress.ToolTip = SourceAddress.Text;
+        SourceAddress.Visibility = text.Length > 0 && SourceAddress.Text != SourceSummary.Text
+            ? Visibility.Visible : Visibility.Collapsed;
+        OpenSource.Content = path is null ? "Open source" : "Show file";
+        OpenSource.Visibility = path is not null || TaskValues.WebLink(text) is not null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OpenSourceLink(object sender, RoutedEventArgs e)
     {
-        if (TaskValues.WebLink(SourceUrl.Text.Trim()) is { } url && !WindowUi.OpenLink(url))
+        string text = SourceUrl.Text.Trim();
+        if (SourceReference.FilePath(text) is string path)
+        {
+            if (!WindowUi.RevealFile(path))
+                ShowError("Windows could not find the source file.");
+        }
+        else if (TaskValues.WebLink(text) is { } url && !WindowUi.OpenLink(url))
             ShowError("Windows could not open the source link.");
     }
 

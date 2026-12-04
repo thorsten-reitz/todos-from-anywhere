@@ -89,7 +89,7 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
             about your behavior or output. Use the excerpt's language. Return a short title and optional concise details
             grounded in the excerpt. Today's date is {today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.
             Only suggest an explicit or unambiguous due date, as YYYY-MM-DD. Only suggest stated impact scope (Me, Team,
-            Company-wide) and level (Nice to have, Important, Blocker). Use empty strings for unsupported optional fields.
+            Company) and level (Nice to have, Important, Blocker). Use empty strings for unsupported optional fields.
             """;
         string? json;
         switch (settings.Provider)
@@ -146,19 +146,17 @@ internal sealed class AiDrafting(HttpClient loopback, HttpClient hosted)
             var value = document.RootElement;
             string title = value.String("title")?.Trim() ?? "";
             string? details = value.String("details")?.Trim();
-            string? due = value.String("due_date");
-            string? scope = value.String("scope");
+            string? scope = TaskValues.NormalizeScope(value.String("scope"));
             string? level = value.String("level");
             if (title.Length is 0 or > TaskValues.TitleLimit || title.IndexOfAny(['\r', '\n']) >= 0 ||
                 details is null || details.Length > TaskValues.DetailsLimit ||
-                due is null || scope is null || level is null ||
+                scope is null || level is null ||
                 scope.Length > 0 && !TaskValues.Scopes.Contains(scope) ||
-                level.Length > 0 && !TaskValues.Levels.Contains(level) ||
-                due.Length > 0 && !DateOnly.TryParseExact(due, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                level.Length > 0 && !TaskValues.Levels.Contains(level))
                 throw new AiException("The model returned an invalid task draft.");
 
             return new TaskDraft(title, details,
-                evidence.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) == due ? evidence.DueDate : null,
+                evidence.DueDate,
                 evidence.Scope == scope ? scope : null,
                 evidence.Level == level ? level : null);
         }

@@ -6,7 +6,7 @@ namespace TodosFromAnywhere.Core;
 internal sealed class SlackLists(SlackApi api, SlackSession session)
 {
     private static readonly Choice[] Scopes =
-        [new("me", "Me", "gray"), new("team", "Team", "blue"), new("company", "Company-wide", "purple")];
+        [new("me", "Me", "gray"), new("team", "Team", "blue"), new("company", "Company", "purple")];
     private static readonly Choice[] Levels =
         [new("nice_to_have", "Nice to have", "gray"), new("important", "Important", "yellow"), new("blocker", "Blocker", "red")];
 
@@ -50,13 +50,16 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         if (task.DueDate is DateOnly due)
             fields.Add(new { column_id = Id(columns.DueDate), date = new[] { due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) } });
         if (task.Scope is string scope)
-            fields.Add(new { column_id = Id(columns.Scope), select = new[] { Option(columns.Scope, scope) } });
+            fields.Add(new { column_id = Id(columns.Scope), select = new[] { ScopeOption(columns.Scope, scope) } });
         if (task.Level is string level)
             fields.Add(new { column_id = Id(columns.Level), select = new[] { Option(columns.Level, level) } });
-        if (task.SourceUrl.Length > 0)
+        if (TaskValues.WebLink(task.SourceUrl) is not null)
             fields.Add(new { column_id = Id(columns.Source), link = new[] { new { original_url = task.SourceUrl, display_as_url = true } } });
-        if (task.SourceLabel.Length > 0)
-            fields.Add(TextField(columns.SourceLabel, task.SourceLabel));
+        string context = task.SourceLabel;
+        if (SourceReference.FilePath(task.SourceUrl) is string path)
+            context = context.Length == 0 ? path : $"{context}\n{path}";
+        if (context.Length > 0)
+            fields.Add(TextField(columns.SourceLabel, context));
 
         var response = await api.ListMethodAsync("slackLists.items.create", new
         {
@@ -84,7 +87,7 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         if (columns.SourceLabel.ValueKind != JsonValueKind.Object)
             throw new SlackPilotException("This list is missing the Source context column. Choose a list created by the tray app.", "inbox_schema");
         foreach (Choice choice in Scopes)
-            _ = Option(columns.Scope, choice.Label);
+            _ = ScopeOption(columns.Scope, choice.Label);
         foreach (Choice choice in Levels)
             _ = Option(columns.Level, choice.Label);
 
@@ -154,7 +157,7 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         AssertField(Text(Field(columns.Title)) == task.Title, "Task title");
         AssertField(Text(Field(columns.Details)) == task.Details, "Details");
         AssertField(SingleString(Field(columns.DueDate), "date") == task.DueDate, "Due date");
-        AssertField(SingleString(Field(columns.Scope), "select") == Option(columns.Scope, task.Scope), "Impact scope");
+        AssertField(SingleString(Field(columns.Scope), "select") == ScopeOption(columns.Scope, task.Scope), "Impact scope");
         AssertField(SingleString(Field(columns.Level), "select") == Option(columns.Level, task.Level), "Impact level");
         AssertField(Field(columns.Source).Array("link").Any(link =>
             (link.String("originalUrl") ?? link.String("original_url")) == task.Source), "Source");
@@ -201,9 +204,19 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
 
     private static string Id(JsonElement column) => column.Required("id");
 
+    private static string ScopeOption(JsonElement column, string scope)
+    {
+        string label = TaskValues.NormalizeScope(scope)!;
+        if (label == "Company")
+            return FindOption(column, label) ?? Option(column, "Company-wide");
+        return Option(column, label);
+    }
+
     private static string Option(JsonElement column, string label) =>
-        column.Object("options").Array("choices").FirstOrDefault(x => x.String("label") == label).String("value")
-        ?? throw new SlackPilotException($"The list did not return the {label} choice.");
+        FindOption(column, label) ?? throw new SlackPilotException($"The list did not return the {label} choice.");
+
+    private static string? FindOption(JsonElement column, string label) =>
+        column.Object("options").Array("choices").FirstOrDefault(x => x.String("label") == label).String("value");
 
     private static object SelectColumn(string key, string name, Choice[] choices) => new
     {

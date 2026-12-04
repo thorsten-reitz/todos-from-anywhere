@@ -5,10 +5,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Automation;
 
 namespace TodosFromAnywhere;
 
-internal sealed record CopyResult(string? Text, CapturedUrl? Url, string Status, bool ClipboardRestoreFailed = false);
+internal sealed record CopyResult(string? Text, CapturedSourceLink? Url, string Status, bool ClipboardRestoreFailed = false);
 
 internal static class ClipboardCapture
 {
@@ -21,7 +22,10 @@ internal static class ClipboardCapture
     internal static CopyResult TryCopyFirefoxAddress(SourceWindow source, IntPtr owner) =>
         Copy(source, owner, copyFirefoxAddress: true);
 
-    private static CopyResult Copy(SourceWindow source, IntPtr owner, bool copyFirefoxAddress)
+    internal static CopyResult TryCopySlackLink(SourceWindow source, IntPtr owner, AutomationElement message) =>
+        Copy(source, owner, copyFirefoxAddress: false, slackMessage: message);
+
+    private static CopyResult Copy(SourceWindow source, IntPtr owner, bool copyFirefoxAddress, AutomationElement? slackMessage = null)
     {
         var released = Stopwatch.StartNew();
         while (IsForeground(source) && Native.CopyKeysHeld() && released.ElapsedMilliseconds < 750)
@@ -51,6 +55,14 @@ internal static class ClipboardCapture
                     return Failed("The source or clipboard changed before copying the Firefox address.");
             }
 
+            if (slackMessage is not null)
+            {
+                if (!SlackLocation.CopyMessageLink(source, slackMessage,
+                    () => IsForeground(source) && saved.Sequence == Native.GetClipboardSequenceNumber()))
+                    return Failed("Slack did not expose Copy link for the selected message.");
+                return ReadFreshCopy(source, owner, saved, readHtml: false);
+            }
+
             if (!Native.SendCopy())
                 return Failed("Windows could not send the copy shortcut to the source app.");
 
@@ -59,7 +71,7 @@ internal static class ClipboardCapture
         finally
         {
             if (focusedAddress && IsForeground(source) && !Native.CopyKeysHeld())
-                Native.DismissBrowserAddress();
+                Native.DismissPopup();
         }
     }
 
@@ -87,7 +99,8 @@ internal static class ClipboardCapture
                     return Failed("The clipboard changed outside the source app. The new clipboard was left in place.");
 
                 string? text = ReadText();
-                CapturedUrl? url = readHtml && source.IsBrowser ? ReadHtmlSourceUrl() : null;
+                CapturedSourceLink? url = readHtml && (source.IsBrowser || source.AppName == "Slack")
+                    ? ReadHtmlSourceUrl(source) : null;
 
                 // The owner and sequence were checked while the clipboard was open. Restore under
                 // that same lock so a copy made by another app cannot slip in between the checks and restore.
@@ -124,7 +137,7 @@ internal static class ClipboardCapture
         return end >= 0 ? text[..end] : text;
     }
 
-    private static CapturedUrl? ReadHtmlSourceUrl()
+    private static CapturedSourceLink? ReadHtmlSourceUrl(SourceWindow source)
     {
         byte[]? bytes = Html == 0 ? null : ReadBytes(Html, 4096);
         if (bytes is null)
@@ -134,7 +147,11 @@ internal static class ClipboardCapture
         for (int lineNumber = 0; lineNumber < 12 && lines.ReadLine() is { } line; lineNumber++)
         {
             if (line.StartsWith("SourceURL:", StringComparison.OrdinalIgnoreCase))
-                return CapturedUrl.FromBrowser(line["SourceURL:".Length..].Trim(), "Source URL · copied HTML");
+            {
+                string address = line["SourceURL:".Length..].Trim();
+                return source.AppName == "Slack" ? SlackLocation.FromAddress(address, "Slack URL · copied HTML")
+                    : CapturedSourceLink.FromBrowser(address, "Source URL · copied HTML");
+            }
             if (line.StartsWith('<'))
                 break;
         }

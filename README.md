@@ -19,10 +19,11 @@ For hosted drafting, select **OpenAI** or **Anthropic Claude**, enter a provider
 ## Capture and sync
 
 1. Select text in Slack, Outlook, a browser, or another Windows app. Press the global shortcut. If selection capture fails, paste the excerpt into the review.
-2. Edit the task and optionally set details, a date, impact scope and level, and source context. Browser links appear when the browser exposes them. In Slack or Outlook desktop, you can paste a precise message link in **Edit source**. **Show excerpt** displays the text used to draft the task. Slack receives the reviewed fields when you save.
-3. Press **Ctrl+Enter** or click **Save task**. **Esc** cancels. If Slack is unreachable, the task stays in the protected local queue across restarts and sync resumes while the tray app is running.
-4. Open **Pending tasks** from the tray to inspect, edit, or remove waiting items. If Slack may already have accepted an item, the app searches for its capture ID before offering **Check and retry**. Keep pending items tied to their original account and list by reconnecting that Slack account if required.
-5. Choose **Open my task list** in the tray. Use Slack on any device to edit tasks, follow source links, mark them complete, or reopen them.
+2. Edit the task and its details, due date, impact, and source. A date such as `(11.12.2026)` at the end of a task fills the due date. New drafts start at **Me** and **Important** when the source gives no impact. Existing Slack lists that use **Company-wide** accept **Company** from the app.
+3. Check the source. The app tries to capture the Slack message permalink, browser page URL, or full Notepad or Notepad++ file path where the source exposes it. You can add a link or file path in **Edit source**. **Show file** selects the file in Explorer. Slack receives web links in **Source** and local file paths in **Source context**. **Show excerpt** displays the text used to draft the task.
+4. Press **Ctrl+Enter** or click **Save task**. **Esc** cancels. If Slack is unreachable, the task stays in the protected local queue across restarts and sync resumes while the tray app is running.
+5. Open **Pending tasks** from the tray to inspect, edit, or remove waiting items. If Slack may already have accepted an item, the app searches for its capture ID before offering **Check and retry**. Keep pending items tied to their original account and list by reconnecting that Slack account if required.
+6. Choose **Open my task list** in the tray. Use Slack on any device to edit tasks, follow source links, mark them complete, or reopen them.
 
 ## Build and verify locally
 
@@ -43,7 +44,9 @@ dotnet publish .\src\CapturePrototype\CapturePrototype.csproj -c Release -r win-
 | Windows smoke test | Expected result |
 | --- | --- |
 | Capture Jira and another page in Chrome and Firefox | Source points to the actual page. The title and all task fields are editable. |
-| Capture a Slack thread reply and Outlook message | Selected text and available context appear. You can paste a precise link. |
+| Capture a Slack message and a thread reply | The app uses the message link when Slack exposes it and shows the available conversation context otherwise. Compare any captured permalink with Slack’s **Copy link**. |
+| Capture a saved file in Notepad or Notepad++ | The full path appears when the editor exposes it. Check **Show file**, then confirm the path appears in **Source context** in Slack. |
+| Capture a task ending in `(11.12.2026)` and resize the review window | The due date is 11 December 2026 and the Source section extends down to the footer. |
 | Force a clipboard fallback with plain text, an image, or formatted text already copied | The app preserves supported clipboard formats and leaves a newer copy alone. A failed copy opens a paste prompt. |
 | Use 125–200% display scaling and increase Windows text size | Labels remain readable, and scrolling leaves the save and cancel controls reachable. |
 | Save while disconnected, exit, and reconnect after relaunch | The pending task appears once in the original Slack list. |
