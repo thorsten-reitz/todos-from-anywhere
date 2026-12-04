@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace SlackListsPilot;
+namespace TodosFromAnywhere.Core;
 
 internal sealed class SlackApi(HttpClient http)
 {
@@ -28,7 +28,45 @@ internal sealed class SlackApi(HttpClient http)
             throw new SlackPilotException("The Slack user token needs lists:read and lists:write. Check the manifest and authorize again.");
 
         return new SlackSession(user.Required("access_token"), user.Required("id"),
-            team.Required("id"), team.Required("name"));
+            team.Required("id"), team.Required("name"), user.String("refresh_token"), Expiration(user));
+    }
+
+    internal async Task<SlackSession> RefreshAsync(string clientId, SlackSession session, CancellationToken ct)
+    {
+        if (session.RefreshToken is null)
+            throw new SlackPilotException("Reconnect Slack in Settings to resume sync.", "token_expired");
+
+        var response = await PostAsync("oauth.v2.access", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = clientId,
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = session.RefreshToken
+        }), null, ct);
+
+        if ((response.String("authed_user") ?? response.Property("authed_user").String("id")) is string userId &&
+            userId != session.UserId)
+            throw new SlackPilotException("Slack refreshed a different account. Reconnect Slack in Settings.", "invalid_auth");
+
+        return session with
+        {
+            AccessToken = response.Required("access_token"),
+            RefreshToken = response.Required("refresh_token"),
+            ExpiresAt = Expiration(response)
+        };
+    }
+
+    private static DateTimeOffset? Expiration(JsonElement token) =>
+        token.Property("expires_in") is { ValueKind: JsonValueKind.Number } seconds &&
+        seconds.TryGetInt32(out int lifetime) && lifetime > 0
+            ? DateTimeOffset.UtcNow.AddSeconds(lifetime)
+            : null;
+
+    internal async Task<SlackSession> IdentifyAsync(SlackSession session, CancellationToken ct)
+    {
+        var identity = await ListMethodAsync("auth.test", new { }, session, ct);
+        if (identity.Required("user_id") != session.UserId || identity.Required("team_id") != session.WorkspaceId)
+            throw new SlackPilotException("Slack returned a different account or workspace.", "invalid_auth");
+        return session with { UserName = identity.String("user") };
     }
 
     internal Task<JsonElement> ListMethodAsync(string method, object body, SlackSession session, CancellationToken ct) =>
@@ -41,7 +79,9 @@ internal sealed class SlackApi(HttpClient http)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var response = await http.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
-            throw new SlackPilotException($"{method} returned HTTP {(int)response.StatusCode}.");
+            throw new SlackPilotException($"{method} returned HTTP {(int)response.StatusCode}.",
+                response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ? "ratelimited" : null,
+                response.Headers.RetryAfter?.Delta);
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var parsed = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
@@ -63,7 +103,7 @@ internal sealed class SlackApi(HttpClient http)
                 if (details.Length > 0)
                     message += Environment.NewLine + string.Join(Environment.NewLine, details);
             }
-            throw new SlackPilotException(message);
+            throw new SlackPilotException(message, safeCode, response.Headers.RetryAfter?.Delta);
         }
 
         return root.Clone();
@@ -78,15 +118,14 @@ internal sealed class SlackApi(HttpClient http)
     }
 }
 
-internal sealed class SlackSession(string accessToken, string userId, string workspaceId, string workspaceName)
-{
-    internal string AccessToken { get; } = accessToken;
-    internal string UserId { get; } = userId;
-    internal string WorkspaceId { get; } = workspaceId;
-    internal string WorkspaceName { get; } = workspaceName;
-}
+internal sealed record SlackSession(string AccessToken, string UserId, string WorkspaceId, string WorkspaceName,
+    string? RefreshToken = null, DateTimeOffset? ExpiresAt = null, string? UserName = null);
 
-internal sealed class SlackPilotException(string message) : Exception(message);
+internal sealed class SlackPilotException(string message, string? code = null, TimeSpan? retryAfter = null) : Exception(message)
+{
+    internal string? Code { get; } = code;
+    internal TimeSpan? RetryAfter { get; } = retryAfter;
+}
 
 internal static class SlackJson
 {

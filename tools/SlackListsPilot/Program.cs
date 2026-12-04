@@ -1,7 +1,7 @@
+using TodosFromAnywhere.Core;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using SlackListsPilot;
 
 if (args is not [var clientId] || !Regex.IsMatch(clientId, @"\A[0-9]+\.[0-9]+\z"))
 {

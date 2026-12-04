@@ -7,8 +7,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyName>TODOsFromAnywhere.Capture</AssemblyName>
-    <Version>0.2.0</Version>
-    <RootNamespace>CapturePrototype</RootNamespace>
+    <AssemblyName>TODOsFromAnywhere</AssemblyName>
+    <Version>1.0.0</Version>
+    <RootNamespace>TodosFromAnywhere</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Todos.Core/Todos.Core.csproj" />
+  </ItemGroup>
 </Project>

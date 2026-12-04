@@ -1,3 +1,7 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -5,7 +9,7 @@ using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
 
-namespace SlackListsPilot;
+namespace TodosFromAnywhere.Core;
 
 internal static class DesktopOAuth
 {
@@ -14,7 +18,8 @@ internal static class DesktopOAuth
     internal const string RedirectUri = "http://localhost:49181" + CallbackPath;
     internal const string Scopes = "lists:read,lists:write";
 
-    internal static async Task<SlackSession> AuthorizeAsync(SlackApi slack, string clientId, CancellationToken cancellationToken)
+    internal static async Task<SlackSession> AuthorizeAsync(SlackApi slack, string clientId, CancellationToken cancellationToken,
+        Action<Uri>? onBrowserUnavailable = null)
     {
         var request = new PkceRequest(RandomSecret(), RandomSecret());
         Uri authorizeUrl = request.AuthorizeUrl(clientId);
@@ -43,7 +48,7 @@ internal static class DesktopOAuth
 
             try
             {
-                await context.Response.WriteAsync("Slack sign-in response received. Return to the pilot terminal.");
+                await context.Response.WriteAsync("Slack sign-in response received. Return to TODOs from anywhere.");
             }
             finally
             {
@@ -59,7 +64,7 @@ internal static class DesktopOAuth
         {
             throw new SlackPilotException($"Could not listen at {RedirectUri}. Check whether port {Port} on localhost is available.");
         }
-        OpenBrowser(authorizeUrl);
+        OpenBrowser(authorizeUrl, onBrowserUnavailable);
         OAuthCallback completed;
         try
         {
@@ -81,7 +86,7 @@ internal static class DesktopOAuth
 
     private static string RandomSecret() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
 
-    private static void OpenBrowser(Uri url)
+    private static void OpenBrowser(Uri url, Action<Uri>? onBrowserUnavailable)
     {
         try
         {
@@ -95,7 +100,10 @@ internal static class DesktopOAuth
         catch (Win32Exception) { }
         catch (InvalidOperationException) { }
 
-        Console.WriteLine($"Open this Slack authorization URL in your browser: {url}");
+        if (onBrowserUnavailable is not null)
+            onBrowserUnavailable(url);
+        else
+            Console.WriteLine($"Open this Slack authorization URL in your browser: {url}");
     }
 }
 

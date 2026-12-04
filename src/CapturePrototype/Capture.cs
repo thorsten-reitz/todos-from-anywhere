@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Automation;
 using System.Windows.Automation.Text;
 
-namespace CapturePrototype;
+namespace TodosFromAnywhere;
 
 internal sealed record SourceWindow(IntPtr Handle, uint ProcessId, string AppName, string Title, bool IsBrowser)
 {

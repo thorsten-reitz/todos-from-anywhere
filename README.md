@@ -1,44 +1,57 @@
-# todos-from-anywhere
-A Windows Tray Tool that enables creation of TODOs from any app, and stores them in Slack Lists.
+# TODOs from anywhere
 
-## Run the capture pilot
+A Windows 11 tray app that turns a text selection into a task in a private Slack List. Review the task before saving, then use Slack to edit, complete, and reopen it on any device.
 
-Install the .NET 10 SDK on Windows 11 and run these commands from the repository root.
+## Set up the Windows app
 
-    dotnet build .\src\CapturePrototype\CapturePrototype.csproj -c Release
-    dotnet run --project .\src\CapturePrototype\CapturePrototype.csproj -c Release
+1. Exit the earlier capture prototype from the system tray if it is still running. Extract the release ZIP into a folder and open **TODOsFromAnywhere.exe**.
+2. In **Settings → Slack**, enter the Client ID from your Slack app’s **Basic Information** page and choose **Connect to Slack**. You can reuse the app from the integration pilot. For a new Slack app, create it using [slack-app-manifest.yml](tools/SlackListsPilot/slack-app-manifest.yml) in a paid workspace. The manifest enables desktop PKCE and includes the loopback callback and two user scopes used by the app.
+3. Confirm the workspace and account after browser authorization. Choose **Create private list** on your first device. On another device, sign in with the same account and paste the production list’s Slack link into **Use existing list**.
+4. In Slack, confirm **Share → Only invited people can access** and check the invitees. To separate open and completed tasks, save an **Open** view filtered to unchecked items and a **Completed** view filtered to checked items. Set Open as the default in Slack.
+5. In **Settings → Keyboard shortcuts**, check that **Ctrl+Alt+F10** registered or choose a different combination. The tray menu also offers **Capture in 3 seconds** if you need to switch back to the source manually.
 
-Find the app in the Windows tray. Select text in your source app and press **Ctrl+Alt+F10**. The review window shows the selected text, capture method, source app, and any URL the app recovered. Press **Esc** or choose **Done** to close the review. If the shortcut is in use, choose **Capture in 3 seconds** from the tray and switch back to the source app.
+## Choose a drafting model
 
-The current milestone is a local capture pilot. It uses Windows UI Automation first and a clipboard fallback when needed. The review stays in memory.
+Settings opens with **Ollama on this device** as the suggested provider. Start Ollama, open **AI model**, choose an installed local text model, and select **Test model**. The test uses a sample excerpt and produces a preview. Save the settings after the test. You can enable **Draft automatically on capture** for that local model. Change the port if your Ollama service uses a different loopback port. Configure [Ollama’s local-only mode](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) if you want to disable cloud features at the Ollama service as well.
 
-## Publish a local Windows x64 executable
+For hosted drafting, select **OpenAI** or **Anthropic Claude**, enter a provider API key, load the models, and test a model that supports structured text output. The review names the provider and requires an explicit **Draft with…** action each time it sends an excerpt. Choose **No AI** to use the built-in draft. Replacing or disconnecting the provider removes its previously saved key from the app settings.
 
-    dotnet publish .\src\CapturePrototype\CapturePrototype.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\artifacts\capture-win-x64
+## Capture and sync
 
-Run **TODOsFromAnywhere.Capture.exe** from that output directory.
+1. Select text in Slack, Outlook, a browser, or another Windows app. Press the global shortcut. If selection capture fails, paste the excerpt into the review.
+2. Edit the task and optionally set details, a date, impact scope and level, and source context. Browser links appear when the browser exposes them. In Slack or Outlook desktop, you can paste a precise message link in **Edit source**. **Show excerpt** displays the text used to draft the task. Slack receives the reviewed fields when you save.
+3. Press **Ctrl+Enter** or click **Save task**. **Esc** cancels. If Slack is unreachable, the task stays in the protected local queue across restarts and sync resumes while the tray app is running.
+4. Open **Pending tasks** from the tray to inspect, edit, or remove waiting items. If Slack may already have accepted an item, the app searches for its capture ID before offering **Check and retry**. Keep pending items tied to their original account and list by reconnecting that Slack account if required.
+5. Choose **Open my task list** in the tray. Use Slack on any device to edit tasks, follow source links, mark them complete, or reopen them.
 
-## Pilot checks
+## Build and verify locally
 
-| Scenario | Expected result |
+Install the .NET 10 SDK on Windows 11. From the repository root run:
+
+```powershell
+dotnet build .\src\CapturePrototype\CapturePrototype.csproj -c Release
+dotnet run --project .\tools\AppChecks -c Release
+dotnet run --project .\src\CapturePrototype\CapturePrototype.csproj -c Release
+```
+
+To publish a self-contained Windows x64 executable:
+
+```powershell
+dotnet publish .\src\CapturePrototype\CapturePrototype.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\artifacts\todos-win-x64
+```
+
+| Windows smoke test | Expected result |
 | --- | --- |
-| Select text in Outlook or Slack desktop | The selection, app name, and visible window context appear. Paste an exact source link when you have one. |
-| Capture an open Jira issue in Chrome or Firefox | Compare the reported URL with the open issue. |
-| Capture an existing ChatGPT conversation in Firefox | Compare the reported URL with the conversation address. The review shows how the link was obtained. |
-| Copy formatted text or an image before a fallback capture | When the app reports restoration, paste into a compatible editor and verify the previous contents. |
-| Use the app on a display with larger text or DPI scaling | The review text remains readable and the Done button is reachable. |
+| Capture Jira and another page in Chrome and Firefox | Source points to the actual page. The title and all task fields are editable. |
+| Capture a Slack thread reply and Outlook message | Selected text and available context appear. You can paste a precise link. |
+| Force a clipboard fallback with plain text, an image, or formatted text already copied | The app preserves supported clipboard formats and leaves a newer copy alone. A failed copy opens a paste prompt. |
+| Use 125–200% display scaling and increase Windows text size | Labels remain readable, and scrolling leaves the save and cancel controls reachable. |
+| Save while disconnected, exit, and reconnect after relaunch | The pending task appears once in the original Slack list. |
+| Test Ollama, then turn it off | Local drafting works when available. The built-in draft remains editable when Ollama is unavailable. |
+| Switch to a hosted model | The test uses the sample. Capturing real text requires a new decision to send the excerpt each time. |
 
-## Verify Slack Lists on a Windows machine
+The separate Slack pilot remains available for testing app authorization and Slack field mapping with a synthetic item.
 
-The separate pilot checks desktop Slack authorization and task field mapping using synthetic data. It creates a fresh private test list after you confirm the signed-in workspace.
-
-1. In a paid Slack test workspace, create a [Slack app from a manifest](https://api.slack.com/apps) using [slack-app-manifest.yml](tools/SlackListsPilot/slack-app-manifest.yml). The manifest enables desktop PKCE, sets the loopback callback, and requests the two Lists user scopes. If the workspace requires app approval, complete it before running the check.
-2. Copy the app's **Client ID** from Basic Information and run this from the repository root.
-
-       dotnet run --project .\tools\SlackListsPilot -- <Slack Client ID>
-
-   Replace the placeholder with the Client ID. Use the Client ID alone. The pilot uses a browser authorization flow and keeps the resulting token in memory for the run.
-3. Sign in and confirm that the account and workspace shown in the terminal are correct. Enter **y** to create the list and sample task. The terminal reports the list ID as soon as Slack creates it, reads the task back, and prints the list link if Slack provides one.
-4. Open the **TODOs from anywhere pilot** list in Slack. Confirm that its visibility is private and the sample has a due date, impact scope and level, a clickable source, and an unchecked completion box. If a write fails or times out after the list is created, check the list by name or ID before rerunning.
-
-See [Slack desktop PKCE](https://docs.slack.dev/authentication/using-pkce/) and the [Slack Lists API](https://docs.slack.dev/reference/methods/slackLists.create/).
+```powershell
+dotnet run --project .\tools\SlackListsPilot -- '<Slack Client ID>'
+```

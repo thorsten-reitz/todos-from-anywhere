@@ -1,0 +1,110 @@
+<Window x:Class="TodosFromAnywhere.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource {x:Type Window}}"
+        Title="Settings · TODOs from anywhere" Width="710" Height="730" MinWidth="340" MinHeight="320"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="Settings" Style="{StaticResource Heading}" Margin="24,18,24,10"/>
+        <TabControl x:Name="Sections" Grid.Row="1" Margin="23,0" Padding="0" SelectionChanged="SelectSection">
+            <TabItem x:Name="SlackTab" Header="Slack" Padding="12,10">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+                    <StackPanel Margin="16">
+                        <TextBlock x:Name="Account" Text="Connect Slack" FontWeight="Bold" TextWrapping="Wrap"/>
+                        <TextBlock Text="Use the Client ID from your Slack app’s Basic Information page."
+                                   Margin="0,5,0,10" Style="{StaticResource Hint}"/>
+                        <Label Content="Slack _Client ID" Target="{Binding ElementName=ClientId}"/>
+                        <TextBox x:Name="ClientId" MaxLength="100" Margin="0,0,0,8"/>
+                        <WrapPanel>
+                            <Button x:Name="Connect" Content="Connect to Slack" Click="ConnectSlack"
+                                    Style="{StaticResource Primary}" Margin="0,0,8,6"/>
+                            <Button x:Name="CancelSlack" Content="Cancel request" Click="CancelSlackRequest" Visibility="Collapsed"/>
+                        </WrapPanel>
+                        <TextBox x:Name="BrowserFallback" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap"
+                                 AutomationProperties.Name="Slack authorization link" Margin="0,5,0,5"/>
+                        <Separator Margin="0,10"/>
+                        <TextBlock x:Name="Inbox" Text="Private list" FontWeight="Bold" TextWrapping="Wrap"/>
+                        <TextBlock Text="Create a list on your first device. On another device, paste the link to that same list."
+                                   Style="{StaticResource Hint}" Margin="0,4,0,8"/>
+                        <Button x:Name="CreateList" Content="Create private list" Click="CreateInbox" HorizontalAlignment="Left" Margin="0,0,0,10"/>
+                        <Label Content="Existing Slack _list URL" Target="{Binding ElementName=ListUrl}"/>
+                        <TextBox x:Name="ListUrl" TextWrapping="Wrap" MaxLength="2000" Margin="0,0,0,8"/>
+                        <WrapPanel>
+                            <Button x:Name="AttachList" Content="Use existing list" Click="AttachInbox" Margin="0,0,8,6"/>
+                            <Button x:Name="OpenList" Content="Open my task list" Click="OpenInbox" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="SlackStatus" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Margin="0,8,0,0" Style="{StaticResource Hint}">
+                            In Slack, use Share to confirm access. Set up Open and Completed views with filters on the Completed checkbox.
+                        </TextBlock>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="AiTab" Header="AI model" Padding="12,10">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+                    <StackPanel Margin="16">
+                        <StackPanel x:Name="AiFields">
+                            <Label Content="_Provider" Target="{Binding ElementName=Provider}"/>
+                            <ComboBox x:Name="Provider" SelectionChanged="ProviderChanged" Margin="0,0,0,8"/>
+                            <TextBlock x:Name="AiDescription" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="PortFields">
+                                <Label Content="Ollama _port" Target="{Binding ElementName=Port}"/>
+                                <TextBox x:Name="Port" MaxLength="5" TextChanged="AiServerChanged" Margin="0,0,0,8"/>
+                            </StackPanel>
+                            <StackPanel x:Name="KeyFields" Visibility="Collapsed">
+                                <Label Content="_API key" Target="{Binding ElementName=ApiKey}"/>
+                                <PasswordBox x:Name="ApiKey" PasswordChanged="AiServerChanged" Margin="0,0,0,8"/>
+                            </StackPanel>
+                            <StackPanel x:Name="ModelFields">
+                                <Label Content="_Model" Target="{Binding ElementName=Models}"/>
+                                <ComboBox x:Name="Models" SelectionChanged="ModelChanged" Margin="0,0,0,8"/>
+                                <WrapPanel>
+                                    <Button Content="Load models" Click="LoadModels" Margin="0,0,8,6"/>
+                                    <Button x:Name="Test" Content="Test model" Click="TestModel" Margin="0,0,8,6"/>
+                                </WrapPanel>
+                            </StackPanel>
+                            <CheckBox x:Name="Automatic" Content="Draft automatically on capture" Margin="0,0,0,8"/>
+                            <WrapPanel>
+                                <Button x:Name="SaveAi" Content="Save AI settings" Click="SaveAiSettings"
+                                        Style="{StaticResource Primary}" Margin="0,0,8,6"/>
+                                <Button x:Name="Disconnect" Content="Disconnect model" Click="DisconnectAi" Margin="0,0,8,6"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <Button x:Name="CancelAi" Content="Cancel request" Click="CancelAiRequest" Visibility="Collapsed"
+                                HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,0"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="KeysTab" Header="Keyboard shortcuts" Padding="12,10">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+                    <StackPanel Margin="16">
+                        <TextBlock Text="Capture shortcut" FontWeight="Bold" Margin="0,0,0,6"/>
+                        <TextBlock Text="Choose one or two modifier keys and a key. Windows checks availability when you apply the shortcut."
+                                   Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+                        <Label Content="_Modifiers" Target="{Binding ElementName=Modifiers}"/>
+                        <ComboBox x:Name="Modifiers" Margin="0,0,0,8"/>
+                        <Label Content="_Key" Target="{Binding ElementName=CaptureKey}"/>
+                        <ComboBox x:Name="CaptureKey" Margin="0,0,0,8"/>
+                        <Button Content="Apply shortcut" Click="ApplyShortcut" Style="{StaticResource Primary}"
+                                HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="ShortcutStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+                        <Separator Margin="0,13"/>
+                        <TextBlock Text="Save task · Ctrl+Enter" TextWrapping="Wrap"/>
+                        <TextBlock Text="Cancel review · Esc" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+        <Border Grid.Row="2" Background="{DynamicResource Navy}" Margin="0,14,0,0" Padding="24,10">
+            <Button Content="Done" Click="CloseSettings" HorizontalAlignment="Right" Style="{StaticResource FooterButton}"/>
+        </Border>
+    </Grid>
+</Window>
