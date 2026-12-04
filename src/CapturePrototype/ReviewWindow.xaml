@@ -39,12 +39,10 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="Heading" Text="Review task" Style="{StaticResource Heading}"
-                                   Margin="0,0,12,7" VerticalAlignment="Center"/>
+                                   Margin="0,4,12,7" VerticalAlignment="Top"/>
                         <StackPanel x:Name="AiControls" Grid.Column="1" HorizontalAlignment="Right" MaxWidth="295">
                             <Button x:Name="AiButton" Content="Draft with Ollama" Foreground="{DynamicResource Accent}"
-                                    Background="{DynamicResource Impact}" Click="DraftWithAi"/>
-                            <Button Content="AI settings" Click="OpenAiSettings" Foreground="{DynamicResource Accent}"
-                                    Margin="0,5,0,0" HorizontalAlignment="Right"/>
+                                    Background="{DynamicResource Impact}" Click="DraftWithAi" HorizontalAlignment="Right"/>
                             <TextBlock x:Name="AiMode" Style="{StaticResource Hint}" TextAlignment="Right" Margin="0,5,0,0"/>
                         </StackPanel>
                     </Grid>

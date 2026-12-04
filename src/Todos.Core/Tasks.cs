@@ -161,6 +161,21 @@ internal sealed record TaskDraft(string Title, string Details = "", DateOnly? Du
         return positive is [var label] ? label : null;
     }
 
+    internal static (string Text, bool Complete) IncludeExcerptInDetails(string details, string excerpt)
+    {
+        if (string.IsNullOrWhiteSpace(excerpt) ||
+            details.ReplaceLineEndings("\n").Contains(excerpt.ReplaceLineEndings("\n"), StringComparison.Ordinal))
+            return (details, true);
+
+        string prefix = string.IsNullOrWhiteSpace(details) ? "" : details + Environment.NewLine + Environment.NewLine;
+        int available = TaskValues.DetailsLimit - prefix.Length;
+        if (available <= 0)
+            return (details, false);
+
+        string addition = TrimTo(excerpt, available);
+        return (prefix + addition, addition.Length == excerpt.Length);
+    }
+
     internal static string TrimTo(string text, int length) =>
         text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)].TrimEnd();
 }

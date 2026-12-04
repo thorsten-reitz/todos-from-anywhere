@@ -190,8 +190,10 @@ public partial class ReviewWindow : Window
         }
         catch (AiException ex)
         {
-            if (!_closed)
-                AiStatus.Text = ex.Message;
+            if (_closed || request.IsCancellationRequested || _excerpt != excerpt)
+                return;
+
+            AiStatus.Text = ex is IncompleteDraftException ? RecoverDetails(excerpt, ex.Message) : ex.Message;
         }
         finally
         {
@@ -200,6 +202,19 @@ public partial class ReviewWindow : Window
             if (!_closed)
                 UpdateContext();
         }
+    }
+
+    private string RecoverDetails(string excerpt, string message)
+    {
+        var (text, complete) = TaskDraft.IncludeExcerptInDetails(Details.Text, excerpt);
+        if (text != Details.Text)
+        {
+            _applying = true;
+            try { Details.Text = text; }
+            finally { _applying = false; }
+        }
+        return complete ? $"{message} The original text is in Details."
+            : $"{message} Details reached its length limit. The full captured text is in the excerpt.";
     }
 
     private bool Apply(TaskDraft draft, bool overwrite)
@@ -402,8 +417,6 @@ public partial class ReviewWindow : Window
         CancelButton.Content = compactFooter ? "Cancel" : "Cancel  ·  Esc";
         SaveButton.Content = compactFooter ? "Save task" : "Save task  ·  Ctrl+Enter";
     }
-
-    private void OpenAiSettings(object sender, RoutedEventArgs e) => _app.ShowSettings(1, owner: this);
 
     private void OpenSettings(object sender, RoutedEventArgs e) => _app.ShowSettings(owner: this);
 
