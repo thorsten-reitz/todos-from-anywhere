@@ -1,6 +1,8 @@
-# TODOs from anywhere
+<h1><img src="docs/images/app-icon.png" alt="" width="32" height="32" align="middle"> TODOs from anywhere</h1>
 
 A Windows 11 tray app that turns a text selection into a task in a private Slack List. Review the task before saving, then use Slack to edit, complete, and reopen it on any device.
+
+![Task review window with a sample Jira task, due date, impact, source link, and Save task button](docs/images/task-review.png)
 
 ## Download and install v1.0.4
 
