@@ -53,7 +53,7 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         return response.Object("item").Required("id");
     }
 
-    internal async Task<string?> VerifyTaskAsync(PilotList list, string itemId, PilotTask task, CancellationToken ct)
+    internal async Task<PilotReadBack> ReadTaskAsync(PilotList list, string itemId, CancellationToken ct)
     {
         var response = await api.ListMethodAsync("slackLists.items.info", new { list_id = list.Id, id = itemId }, session, ct);
         var remoteList = response.Object("list");
@@ -65,8 +65,13 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
             remoteList.String("org_or_workspace_access") is string access && access != "none")
             throw new SlackPilotException("Slack did not report private visibility for the pilot list.");
 
+        return new PilotReadBack(record, remoteList.String("permalink"));
+    }
+
+    internal static void VerifyTask(PilotList list, PilotTask task, PilotReadBack readBack)
+    {
         TaskColumns columns = Columns(list);
-        var fields = record.Array("fields").ToDictionary(x => x.Required("column_id"));
+        var fields = readBack.Record.Array("fields").ToDictionary(x => x.Required("column_id"));
         JsonElement Field(JsonElement column)
         {
             if (fields.TryGetValue(Id(column), out var field))
@@ -79,10 +84,10 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         AssertField(SingleString(Field(columns.DueDate), "date") == task.DueDate, "Due date");
         AssertField(SingleString(Field(columns.Scope), "select") == Option(columns.Scope, task.Scope), "Impact scope");
         AssertField(SingleString(Field(columns.Level), "select") == Option(columns.Level, task.Level), "Impact level");
-        AssertField(Field(columns.Source).Array("link").Any(link => link.String("original_url") == task.Source), "Source");
+        AssertField(Field(columns.Source).Array("link").Any(link =>
+            (link.String("originalUrl") ?? link.String("original_url")) == task.Source), "Source");
         AssertField(Text(Field(columns.CaptureId)) == task.CaptureId, "Capture ID");
         AssertField(Field(columns.Completed).Property("checkbox").ValueKind == JsonValueKind.False, "Open status");
-        return remoteList.String("permalink");
     }
 
     private static void AssertField(bool verified, string name)
@@ -152,6 +157,8 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
 }
 
 internal sealed record PilotList(string Id, JsonElement Metadata);
+
+internal sealed record PilotReadBack(JsonElement Record, string? ListLink);
 
 internal sealed record PilotTask(string Title, string Details, string DueDate, string Scope, string Level, string Source, string CaptureId)
 {
