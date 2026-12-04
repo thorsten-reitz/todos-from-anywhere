@@ -42,10 +42,11 @@ try
     var sample = PilotTask.ForDate(DateOnly.FromDateTime(DateTime.Now).AddDays(1));
     string itemId = await lists.CreateTaskAsync(created, sample, cancel.Token);
     Console.WriteLine($"Created synthetic task {itemId}.");
-    string? listLink = await lists.VerifyTaskAsync(created, itemId, sample, cancel.Token);
-    Console.WriteLine("Verified private list visibility, title, details, due date, impact, source link, capture ID, and open status in Slack.");
-    if (listLink is not null)
+    var readBack = await lists.ReadTaskAsync(created, itemId, cancel.Token);
+    if (readBack.ListLink is string listLink)
         Console.WriteLine(listLink);
+    SlackLists.VerifyTask(created, sample, readBack);
+    Console.WriteLine("Verified private list visibility, title, details, due date, impact, source link, capture ID, and open status in Slack.");
     Console.WriteLine("The pilot list is available for inspection in Slack.");
     return 0;
 }
