@@ -16,6 +16,22 @@ internal static class Native
     internal static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint
+    {
+        internal int X, Y;
+    }
+
+    internal static bool TryGetPointer(out System.Windows.Point location)
+    {
+        bool success = GetCursorPos(out var point);
+        location = new System.Windows.Point(point.X, point.Y);
+        return success;
+    }
+
+    [DllImport("user32.dll")]
     internal static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -92,7 +108,7 @@ internal static class Native
     internal static bool SendCopy() => SendControlKey(0x43);
     internal static bool SelectBrowserAddress() => SendControlKey(0x4C);
 
-    internal static void DismissBrowserAddress()
+    internal static void DismissPopup()
     {
         Input[] inputs = [Key(0x1B, false), Key(0x1B, true)];
         if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) == 1)

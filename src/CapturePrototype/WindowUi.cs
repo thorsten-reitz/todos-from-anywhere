@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -44,6 +45,26 @@ internal static class WindowUi
             window.WindowState = WindowState.Normal;
         window.Activate();
     }
+
+    internal static bool RevealFile(string path)
+    {
+        if (SHParseDisplayName(path, IntPtr.Zero, out IntPtr item, 0, IntPtr.Zero) < 0 || item == IntPtr.Zero)
+            return false;
+        try
+        {
+            return SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0) >= 0;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(item);
+        }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHParseDisplayName(string name, IntPtr bindContext, out IntPtr item, uint attributes, IntPtr resultAttributes);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHOpenFolderAndSelectItems(IntPtr item, uint count, IntPtr children, uint flags);
 
     internal static bool OpenLink(Uri url)
     {

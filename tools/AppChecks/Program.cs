@@ -27,6 +27,35 @@ Check(TaskDraft.FromExcerpt("Send it soon. It is not a blocker.", today) is { Du
     "No unsupported date or impact");
 Check(TaskDraft.FromExcerpt("Submit by 18 December 2026.", today).DueDate == new DateOnly(2026, 12, 18), "Explicit calendar date");
 
+const string datedTask = "SF2027: Send the format proposal (11.12.2026)";
+var december11 = new DateOnly(2026, 12, 11);
+Check(TaskDraft.FromExcerpt(datedTask, today).DueDate == december11, "A trailing dotted date is day-month-year");
+Check(TaskDraft.FromExcerpt("Send the draft by 4.1.2027", today).DueDate == new DateOnly(2027, 1, 4), "A dotted date after a deadline cue");
+Check(TaskDraft.FromExcerpt("Follow up (31.04.2026)", today).DueDate is null, "Invalid dotted dates are ignored");
+Check(TaskDraft.FromExcerpt("Send by tomorrow (11.12.2026)", today).DueDate is null, "Conflicting dates need confirmation");
+Check(TaskDraft.FromExcerpt("Follow up", today).WithReviewDefaults() is { Scope: "Me", Level: "Important" },
+    "New reviews have impact defaults");
+Check(draft.WithReviewDefaults() is { Scope: "Team", Level: "Blocker" } &&
+    TaskDraft.FromExcerpt("This is company-wide", today).Scope == "Company", "Explicit impact takes priority");
+
+const string notesPath = @"C:\Notes\Format proposal (final).txt";
+Check(SourceReference.EditorTitlePath("*" + notesPath + " - Notepad++", "Notepad++") == notesPath &&
+    SourceReference.EditorTitlePath("Format proposal.txt - Notepad", "Notepad") is null,
+    "Editor titles retain exact paths, without guessing from a filename");
+Check(SourceReference.FilePath("file:///C:/Notes/Format%20proposal%20(final).txt") == notesPath &&
+    SourceReference.FilePath(@"""C:\Notes\Format proposal (final).txt""") == notesPath,
+    "File URIs and Explorer's quoted paths resolve to the same source");
+Check(SourceReference.FilePath(@"\\server\share\notes.txt") is not null &&
+    SourceReference.FilePath(@"\\.\Harddisk0") is null && SourceReference.FilePath(@"C:notes.txt") is null,
+    "Only fully qualified Windows files or UNC paths are accepted");
+Check(SourceReference.SlackLink("https://workspace.slack.com/archives/C123/p123456?thread_ts=123.456&cid=C123")
+    is { Query: "?thread_ts=123.456&cid=C123" } reply && SourceReference.IsSlackMessage(reply),
+    "Slack message validation retains thread coordinates");
+Check(SourceReference.SlackLink("https://app.slack.com/client/T123/C456") is { } conversation &&
+    !SourceReference.IsSlackMessage(conversation) &&
+    SourceReference.SlackLink("https://slack.com.example.com/archives/C123/p123456") is null,
+    "Conversation links stay distinct from message links and non-Slack hosts are rejected");
+
 const string listUrl = "https://app.slack.com/lists/TWORK/FDEMO";
 Check(InboxDestination.ListIdFromUrl(listUrl, "TWORK") == "FDEMO", "Existing list link");
 await Reject<InvalidOperationException>(() => Task.Run(() => InboxDestination.ListIdFromUrl(listUrl, "TOTHER")),
@@ -48,6 +77,7 @@ try
     var inbox = new InboxDestination(session.WorkspaceId, session.UserId, "FDEMO", session.WorkspaceName, "Inbox", listUrl);
     store.Update(state => state with { Slack = session, Inbox = inbox, ClientId = "123.456" });
 
+    bool legacyScope = true;
     bool online = false, isPrivate = true, loseResponse = false, holdResponse = false, archived = false;
     int creates = 0;
     string? remoteCapture = null;
@@ -71,7 +101,7 @@ try
         if (path == "slackLists.items.list")
         {
             if (body["include_list"]?.GetValue<bool>() == true)
-                return JsonResponse(InboxResponse(isPrivate));
+                return JsonResponse(InboxResponse(isPrivate, legacyScope));
             if (body["archived"]?.GetValue<bool>() != archived || remoteCapture is null)
                 return JsonResponse("""{"ok":true,"items":[],"response_metadata":{"next_cursor":""}}""");
             if (body["cursor"]?.GetValue<string>() == "")
@@ -159,6 +189,30 @@ try
     await sync.SyncAsync(default);
     Check(creates == 4 && store.Current.Tasks.Length == 0 && remoteCapture == uncertain.Id,
         "An explicit retry reconciles first and retains the original capture ID");
+
+    var lists = new SlackLists(api, session);
+    var oldList = await lists.InspectAsync(inbox.ListId, default);
+    var localFile = values with { SourceUrl = notesPath, Scope = "Company" };
+    localFile.Validate();
+    await lists.WriteTaskAsync(oldList.List, localFile, "check-old-list", default);
+    var oldFields = sentFields!.AsArray();
+    var sourceContext = oldFields.Single(field => field!["column_id"]!.GetValue<string>() == "CONTEXT");
+    Check(!oldFields.Any(field => field!["column_id"]!.GetValue<string>() == "SOURCE") &&
+        sourceContext!["rich_text"]![0]!["elements"]![0]!["elements"]![0]!["text"]!.GetValue<string>().EndsWith(notesPath),
+        "Local files persist as source context instead of being submitted as Slack web links");
+    Check(oldFields.Single(field => field!["column_id"]!.GetValue<string>() == "SCOPE")!["select"]![0]!.GetValue<string>() == "company-old",
+        "Company maps to the existing Company-wide option");
+
+    legacyScope = false;
+    var newList = await lists.InspectAsync(inbox.ListId, default);
+    var oldDraft = values with { SourceUrl = "https://workspace.slack.com/archives/C123/p123456", Scope = "Company-wide" };
+    oldDraft.Validate();
+    await lists.WriteTaskAsync(newList.List, oldDraft, "check-new-list", default);
+    var newFields = sentFields!.AsArray();
+    Check(newFields.Single(field => field!["column_id"]!.GetValue<string>() == "SCOPE")!["select"]![0]!.GetValue<string>() == "company" &&
+        newFields.Single(field => field!["column_id"]!.GetValue<string>() == "SOURCE")!["link"]![0]!["original_url"]!.GetValue<string>() == oldDraft.SourceUrl,
+        "Older queued tasks work with the Company option and Slack permalinks remain clickable");
+
 }
 finally
 {
@@ -167,6 +221,7 @@ finally
 
 int localPrompts = 0, hostedPrompts = 0;
 bool ollamaChatFails = false;
+string? aiDate = "2026-12-05";
 const string response = """{"title":"Review checklist","details":"","due_date":"2026-12-05","scope":"Team","level":"Blocker"}""";
 string? sentExcerpt = null;
 using var local = new HttpClient(new Handler(async request =>
@@ -208,7 +263,12 @@ using var local = new HttpClient(new Handler(async request =>
             sentExcerpt = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!["messages"]![1]!["content"]!.GetValue<string>();
             if (ollamaChatFails)
                 return JsonResponse("""{"error":"Model runner failed to load"}""", HttpStatusCode.InternalServerError);
-            return JsonResponse(new JsonObject { ["message"] = new JsonObject { ["content"] = response } }.ToJsonString());
+            var answer = JsonNode.Parse(response)!;
+            if (aiDate is null)
+                answer.AsObject().Remove("due_date");
+            else
+                answer["due_date"] = aiDate;
+            return JsonResponse(new JsonObject { ["message"] = new JsonObject { ["content"] = answer.ToJsonString() } }.ToJsonString());
         default:
             throw new InvalidOperationException("Unexpected Ollama request");
     }
@@ -260,6 +320,12 @@ Check((await ai.DraftAsync(ollama, AiDrafting.Sample, today, default)).Level == 
 var gemma = ollama with { Model = "gemma4:e4b" };
 Check((await ai.DraftAsync(gemma, AiDrafting.Sample, today, default)).Title == "Review checklist" &&
     sentExcerpt == AiDrafting.Sample && localPrompts == 2, "The installed model can pass Test model despite /api/show HTTP 500");
+aiDate = null;
+Check((await ai.DraftAsync(ollama, datedTask, today, default)).DueDate == december11,
+    "An explicit date is retained when AI omits the field");
+aiDate = "11.12.2026";
+Check((await ai.DraftAsync(ollama, datedTask, today, default)).DueDate == december11,
+    "An explicit date is retained when AI uses a local date format");
 ollamaChatFails = true;
 try
 {
@@ -285,7 +351,7 @@ static HttpResponseMessage JsonResponse(string json, HttpStatusCode status = Htt
     Content = new StringContent(json, Encoding.UTF8, "application/json")
 };
 
-static string InboxResponse(bool isPrivate) => $$$$"""
+static string InboxResponse(bool isPrivate, bool legacyScope) => $$$$"""
 {"ok":true,"items":[],"list":{"id":"FDEMO","title":"Inbox","user":"UAUTHOR","is_public":{{{{(!isPrivate).ToString().ToLowerInvariant()}}}},
 "editable":true,"public_url_shared":false,"org_or_workspace_access":"none","permalink":"https://app.slack.com/lists/TWORK/FDEMO",
 "list_metadata":{"schema":[
@@ -297,7 +363,7 @@ static string InboxResponse(bool isPrivate) => $$$$"""
   {"id":"CONTEXT","key":"source_label","type":"text"},
   {"id":"CID","key":"capture_id","type":"text"},
   {"id":"SCOPE","key":"impact_scope","type":"select","options":{"choices":[
-    {"label":"Me","value":"me"},{"label":"Team","value":"team"},{"label":"Company-wide","value":"company"}]}},
+    {"label":"Me","value":"me"},{"label":"Team","value":"team"},{"label":"{{{{(legacyScope ? "Company-wide" : "Company")}}}}","value":"{{{{(legacyScope ? "company-old" : "company")}}}}"}]}},
   {"id":"LEVEL","key":"impact_level","type":"select","options":{"choices":[
     {"label":"Nice to have","value":"nice"},{"label":"Important","value":"important"},{"label":"Blocker","value":"blocker"}]}}
 ]}}}

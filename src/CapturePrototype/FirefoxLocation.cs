@@ -52,17 +52,17 @@ internal static class FirefoxLocation
         return false;
     }
 
-    internal static CapturedUrl? VerifyCopiedAddress(string displayed, string? copied)
+    internal static CapturedSourceLink? VerifyCopiedAddress(string displayed, string? copied)
     {
-        CapturedUrl? result = CapturedUrl.FromBrowser(copied?.Trim(), "Firefox address bar · clipboard fallback");
+        CapturedSourceLink? result = CapturedSourceLink.FromBrowser(copied?.Trim(), "Firefox address bar · clipboard fallback");
         if (result is null)
             return null;
 
         // Firefox can hide the scheme. Restore it only from the fresh address-bar copy,
         // and reject the copy if the URL does not agree with the address observed beforehand.
         string scheme = new Uri(result.Address).Scheme;
-        CapturedUrl? expected = CapturedUrl.FromBrowser(displayed, result.Origin)
-            ?? CapturedUrl.FromBrowser(scheme + "://" + displayed, result.Origin);
+        CapturedSourceLink? expected = CapturedSourceLink.FromBrowser(displayed, result.Origin)
+            ?? CapturedSourceLink.FromBrowser(scheme + "://" + displayed, result.Origin);
         return expected?.Address == result.Address ? result : null;
     }
 }

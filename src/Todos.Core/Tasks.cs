@@ -11,12 +11,17 @@ internal sealed record TaskValues(string Title, string Details, DateOnly? DueDat
     internal const int SourceLabelLimit = 500;
     internal const int SourceUrlLimit = 2_000;
 
-    internal static readonly string[] Scopes = ["Me", "Team", "Company-wide"];
+    internal const string DefaultScope = "Me";
+    internal const string DefaultLevel = "Important";
+
+    internal static readonly string[] Scopes = [DefaultScope, "Team", "Company"];
     internal static readonly string[] Levels = ["Nice to have", "Important", "Blocker"];
 
     internal static Uri? WebLink(string text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme is "https" or "http" &&
         url.Host.Length > 0 && url.UserInfo.Length == 0 ? url : null;
+
+    internal static string? NormalizeScope(string? scope) => scope == "Company-wide" ? "Company" : scope;
 
     internal void Validate()
     {
@@ -24,10 +29,10 @@ internal sealed record TaskValues(string Title, string Details, DateOnly? DueDat
             throw new InvalidOperationException($"Enter a task title of 1–{TitleLimit} characters.");
         if (Details.Length > DetailsLimit || SourceLabel.Length > SourceLabelLimit)
             throw new InvalidOperationException("Shorten the task details or source context.");
-        if (Scope is not null && !Scopes.Contains(Scope) || Level is not null && !Levels.Contains(Level))
+        if (Scope is not null && !Scopes.Contains(NormalizeScope(Scope)) || Level is not null && !Levels.Contains(Level))
             throw new InvalidOperationException("Choose a supported impact scope and level.");
-        if (SourceUrl.Length > SourceUrlLimit || SourceUrl.Length > 0 && WebLink(SourceUrl) is null)
-            throw new InvalidOperationException("Enter a valid HTTP or HTTPS source link, or clear it.");
+        if (SourceUrl.Length > SourceUrlLimit || SourceUrl.Length > 0 && WebLink(SourceUrl) is null && SourceReference.FilePath(SourceUrl) is null)
+            throw new InvalidOperationException("Enter an HTTP or HTTPS link, a full Windows file path, or leave the source blank.");
     }
 }
 
@@ -46,24 +51,40 @@ internal sealed record TaskDraft(string Title, string Details = "", DateOnly? Du
         first = Regex.Replace(first, @"^(?:please|could you|can you|would you|we need to|I need to)\s+", "", RegexOptions.IgnoreCase);
         first = Regex.Replace(first, @"\s+", " ").TrimEnd('.');
         return new TaskDraft(TrimTo(first, TaskValues.TitleLimit), DueDate: FindDate(excerpt, today),
-            Scope: FindImpact(excerpt, (@"\b(?:company[- ]wide|whole company|entire company)\b", "Company-wide"),
+            Scope: FindImpact(excerpt, (@"\b(?:company[- ]wide|whole company|entire company)\b", "Company"),
                 (@"\b(?:for (?:the|our) team|blocks? (?:the|our) (?:\w+ ){0,3}team)\b", "Team"),
                 (@"\b(?:only for me|just for me|only affects me)\b", "Me")),
             Level: FindImpact(excerpt, (@"\b(?:blocker|blocks? (?:the|our|my)|blocked by this)\b", "Blocker"),
                 (@"\bimportant\b", "Important"), (@"\bnice[- ]to[- ]have\b", "Nice to have")));
     }
 
+    internal TaskDraft WithReviewDefaults() => this with
+    {
+        Scope = Scope ?? TaskValues.DefaultScope,
+        Level = Level ?? TaskValues.DefaultLevel
+    };
+
     private static DateOnly? FindDate(string excerpt, DateOnly today)
     {
         const string month = @"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
         const string weekday = @"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
-        string explicitDate = $@"\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+{month}\s+\d{{4}}|{month}\s+\d{{1,2}},?\s+\d{{4}}";
+        const string dottedDate = @"\d{1,2}\.\d{1,2}\.\d{4}";
+        string explicitDate = $@"{dottedDate}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+{month}\s+\d{{4}}|{month}\s+\d{{1,2}},?\s+\d{{4}}";
+        string pattern =
+            $@"\b(?:by|due(?:\s+on)?|deadline(?:\s+is)?|before)\s*:?\s*(?<date>{explicitDate}|today|tomorrow|(?:(?:this|next week on)\s+)?{weekday})\b";
         var dates = new HashSet<DateOnly>();
         foreach (Match match in Regex.Matches(excerpt,
-            $@"\b(?:by|due(?:\s+on)?|deadline(?:\s+is)?|before)\s*:?\s*(?<date>{explicitDate}|today|tomorrow|(?:(?:this|next week on)\s+)?{weekday})\b",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            $@"{pattern}|\([ \t]*(?<date>{dottedDate})[ \t]*\)[ \t]*[,.!?]?[ \t\r]*$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline))
         {
             string value = match.Groups["date"].Value.ToLowerInvariant();
+            if (value.Contains('.'))
+            {
+                if (DateOnly.TryParseExact(value, "d.M.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dotted))
+                    dates.Add(dotted);
+                continue;
+            }
+
             if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ||
                 value.Any(char.IsDigit) && DateOnly.TryParse(value, CultureInfo.GetCultureInfo("en-US"), DateTimeStyles.None, out date))
                 dates.Add(date);
