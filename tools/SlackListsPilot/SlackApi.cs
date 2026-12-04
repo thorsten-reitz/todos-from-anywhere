@@ -50,10 +50,31 @@ internal sealed class SlackApi(HttpClient http)
         {
             string code = root.String("error") ?? "";
             string safeCode = Regex.IsMatch(code, @"\A[a-z][a-z0-9_]{0,79}\z") ? code : "unknown_error";
-            throw new SlackPilotException($"{method} failed ({safeCode}).");
+            string message = $"{method} failed ({safeCode}).";
+            if (accessToken is not null && (safeCode is "invalid_arguments" or "invalid_schema"))
+            {
+                var details = root.Property("response_metadata").Array("messages")
+                    .Where(value => value.ValueKind == JsonValueKind.String)
+                    .Select(value => value.GetString()!)
+                    .Where(value => value.StartsWith("[ERROR]", StringComparison.Ordinal))
+                    .Take(6)
+                    .Select(value => RedactValidationMessage(value, accessToken))
+                    .ToArray();
+                if (details.Length > 0)
+                    message += Environment.NewLine + string.Join(Environment.NewLine, details);
+            }
+            throw new SlackPilotException(message);
         }
 
         return root.Clone();
+    }
+
+    private static string RedactValidationMessage(string message, string accessToken)
+    {
+        string redacted = Regex.Replace(message.Replace(accessToken, "[redacted]", StringComparison.Ordinal),
+            @"\bxox[a-z0-9]*(?:[.-][A-Za-z0-9]+)+", "[redacted]", RegexOptions.IgnoreCase);
+        string singleLine = string.Concat(redacted.Select(c => char.IsControl(c) ? ' ' : c));
+        return singleLine[..Math.Min(singleLine.Length, 320)];
     }
 }
 
