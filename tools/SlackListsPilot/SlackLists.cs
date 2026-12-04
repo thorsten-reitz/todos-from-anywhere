@@ -5,8 +5,10 @@ namespace SlackListsPilot;
 
 internal sealed class SlackLists(SlackApi api, SlackSession session)
 {
-    private static readonly Choice[] Scopes = [new("me", "Me"), new("team", "Team"), new("company", "Company-wide")];
-    private static readonly Choice[] Levels = [new("nice_to_have", "Nice to have"), new("important", "Important"), new("blocker", "Blocker")];
+    private static readonly Choice[] Scopes =
+        [new("me", "Me", "gray"), new("team", "Team", "blue"), new("company", "Company-wide", "purple")];
+    private static readonly Choice[] Levels =
+        [new("nice_to_have", "Nice to have", "gray"), new("important", "Important", "yellow"), new("blocker", "Blocker", "red")];
 
     internal async Task<PilotList> CreateAsync(string name, CancellationToken ct)
     {
@@ -127,7 +129,11 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         key,
         name,
         type = "select",
-        options = new { choices = choices.Select(x => new { value = x.Value, label = x.Label }) }
+        options = new
+        {
+            format = "single_select",
+            choices = choices.Select(x => new { value = x.Value, label = x.Label, color = x.Color })
+        }
     };
 
     private static object TextField(JsonElement column, string text) => new
@@ -140,7 +146,7 @@ internal sealed class SlackLists(SlackApi api, SlackSession session)
         } }
     };
 
-    private sealed record Choice(string Value, string Label);
+    private sealed record Choice(string Value, string Label, string Color);
     private sealed record TaskColumns(JsonElement Title, JsonElement Details, JsonElement DueDate, JsonElement Scope,
         JsonElement Level, JsonElement Source, JsonElement CaptureId, JsonElement Completed);
 }
