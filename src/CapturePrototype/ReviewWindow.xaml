@@ -1,0 +1,48 @@
+<Window x:Class="CapturePrototype.ReviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TODOs from anywhere" Width="740" Height="620"
+        MinWidth="335" MinHeight="270" WindowStartupLocation="CenterScreen"
+        Background="#F8FBFF" Foreground="#17254A"
+        FontFamily="Segoe UI" FontSize="16" UseLayoutRounding="True">
+    <Grid KeyboardNavigation.TabNavigation="Cycle">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="24,19,24,12">
+            <TextBlock Text="Review capture" FontSize="28" FontWeight="Bold"/>
+            <TextBlock x:Name="CaptureStatus" TextWrapping="Wrap" Margin="0,7,0,0" FontSize="14" Foreground="#3D527B"/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      PanningMode="VerticalOnly">
+            <StackPanel Margin="24,0,24,20">
+                <TextBlock Text="Selected text" Margin="0,0,0,5" FontSize="14" FontWeight="SemiBold"/>
+                <TextBox x:Name="CapturedText" AutomationProperties.Name="Selected text" Padding="10"
+                         MinHeight="140" Height="196" TextWrapping="Wrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" BorderBrush="#859BC4" ScrollViewer.PanningMode="VerticalOnly"/>
+                <Border Margin="0,18,0,0" Background="#E0EBFF" BorderBrush="#859BC4"
+                        BorderThickness="0,1,0,0" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Source app and window" FontSize="14" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="SourceApp" FontWeight="Bold" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SourceTitle" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="SourceLinkLabel" Text="Source link" FontSize="14"
+                                   FontWeight="SemiBold" Margin="0,12,0,5"/>
+                        <TextBox x:Name="SourceLink" AutomationProperties.Name="Source link" MinHeight="44"
+                                 Padding="9" TextWrapping="Wrap" BorderBrush="#859BC4"/>
+                        <TextBlock x:Name="SourceLinkStatus" FontSize="14" Foreground="#3D527B"
+                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="2" Background="#152449" Padding="24,9">
+            <Button x:Name="DoneButton" Content="Done  (Esc)" Click="CloseReview"
+                    HorizontalAlignment="Right" MinHeight="44" MinWidth="112"
+                    Background="#3563E6" Foreground="White" BorderBrush="#3563E6"
+                    FontWeight="SemiBold" Padding="13,5"/>
+        </Border>
+    </Grid>
+</Window>
